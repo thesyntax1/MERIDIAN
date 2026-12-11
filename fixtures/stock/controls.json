@@ -1,0 +1,16 @@
+{
+  "asOf": "2026-11-18",
+  "spend": 810000,
+  "remaining": 90000,
+  "unforecastable": 3,
+  "needsOrder": 2,
+  "earlyRisk": 1,
+  "plans": [
+    { "sku": "SKU-101", "state": "early_risk", "early": 9, "need": 58, "suggested": 60, "funded": 36, "overdue": 0 },
+    { "sku": "SKU-201", "state": "reorder", "early": 0, "need": 46, "suggested": 50, "funded": 0, "overdue": 20 },
+    { "sku": "SKU-301", "state": "incomplete", "early": null, "need": null, "suggested": null, "funded": null, "overdue": 0 },
+    { "sku": "SKU-401", "state": "no_demand", "early": 0, "need": 0, "suggested": 0, "funded": 0, "overdue": 0 },
+    { "sku": "SKU-501", "state": "incomplete", "early": null, "need": null, "suggested": null, "funded": null, "overdue": 0 },
+    { "sku": "SKU-601", "state": "long_horizon", "early": null, "need": null, "suggested": null, "funded": null, "overdue": 12 }
+  ]
+}

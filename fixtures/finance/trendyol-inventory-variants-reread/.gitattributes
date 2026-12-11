@@ -1,0 +1,2 @@
+# Keep pinned packet bytes unchanged across checkouts.
+*.json text eol=lf

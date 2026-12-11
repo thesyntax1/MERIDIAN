@@ -1,0 +1,2 @@
+# Keep the fixture's raw page bindings identical across checkouts.
+*.json text eol=lf

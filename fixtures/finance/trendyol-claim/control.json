@@ -1,0 +1,19 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-CLAIM-1",
+  "synthetic": true,
+  "service": "getClaims",
+  "market": "TR",
+  "sellerId": "9007199254741011",
+  "claimId": "6214bc46-48d1-4a30-82d6-9abe071e3dc1",
+  "orderNumber": "9010100",
+  "orderShipmentPackageId": "9007199254741141",
+  "orderOutboundPackageId": "9223372036854775807",
+  "orderLineId": "9007199254741100",
+  "claimDate": "1794862800000",
+  "expectedRequestedUnits": 2,
+  "priorOrderedUnits": 3,
+  "expectedItems": [
+    { "claimItemId": "c1300aa0-62ad-4021-a88d-ffd1dabf6102", "orderLineItemId": "9007199254741103", "status": "Accepted" },
+    { "claimItemId": "c1300aa0-62ad-4021-a88d-ffd1dabf6101", "orderLineItemId": "9007199254741102", "status": "Created" }
+  ]
+}

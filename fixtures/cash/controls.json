@@ -1,0 +1,14 @@
+{
+  "asOf": "2026-11-18",
+  "basket": 810000,
+  "eligiblePayout": 15400,
+  "missingStatement": ["BANK-03"],
+  "baseClosing": 430400,
+  "stressClosing": 326550,
+  "stressMin": 140000,
+  "stressFirstBreach": "2026-11-23",
+  "stressDaysBelow": 6,
+  "stressGap": 60000,
+  "stressPaymentLimit": 750000,
+  "stressFirstFit": "2026-11-29"
+}

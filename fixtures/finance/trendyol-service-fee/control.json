@@ -1,0 +1,18 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-SERVICE-FEE-1",
+  "synthetic": true,
+  "market": "TR",
+  "currency": "TRY",
+  "source": "synthetic_panel",
+  "feeCategory": "PlatformServiceFee",
+  "sellerId": "9007199254741011",
+  "fromMillis": 1794862800000,
+  "untilMillis": 1794949200000,
+  "expectedMovementId": "SYN-T06-MOV-01",
+  "expectedSourceLabel": "SENTETIK-HAM-ETIKET-T06",
+  "expectedTransactionMillis": "1794949199999",
+  "expectedIstanbulDay": "2026-11-17",
+  "expectedDirection": "debit",
+  "expectedDebtMinor": "8347",
+  "expectedCreditMinor": "0"
+}

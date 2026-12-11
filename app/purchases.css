@@ -1,0 +1,62 @@
+.supply-page > *, .supply-board, .supply-composer { min-width: 0; }
+.supply-cut input[type=date] { width: auto; }
+.supply-board table { min-width: 610px; }
+.order-late-text { display: inline-block; margin: 0 5px; color: var(--danger-fg); font-size: 10.5px; }
+.supply-draft, .order-form { display: grid; gap: 10px; padding: 10px 16px 15px; }
+.supply-draft fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 9px; padding: 8px; }
+.supply-draft legend { padding: 0 5px; color: var(--muted); font-size: 11.5px; font-weight: 700; }
+.supply-line-picks { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,218px),1fr)); max-height: 290px; overflow-y: auto; gap: 6px; }
+.supply-line-pick { display: flex; align-items: center; min-width: 0; gap: 8px; padding: 7px; border-radius: 7px; background: var(--wash-deep); border: 1px solid var(--line-soft); }
+.supply-line-pick:has(input:checked) { border-color: var(--line-accent); background: var(--good-bg); }
+.supply-line-pick:has(input:disabled) { opacity: .72; }
+.supply-line-pick input { accent-color: var(--green); }
+.supply-line-pick > span, .order-line-title { min-width: 0; overflow-wrap: anywhere; }
+.supply-line-pick small { display: block; color: var(--muted); margin-top: 2px; }
+.order-fields { min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.order-fields .field-label { min-width: 0; }
+.order-fields :is(input,select), .supply-draft textarea, .order-form textarea { width: 100%; min-width: 0; }
+.order-fields input, .supply-draft textarea, .order-form textarea { border: 1px solid var(--line); background: var(--surface); border-radius: 7px; padding: 7px 8px; min-height: 35px; color: var(--ink); font: inherit; font-size: 12px; }
+.supply-draft textarea, .order-form textarea { resize: vertical; }
+.supply-compose-foot, .order-drawer-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 7px; color: var(--muted); font-size: 12px; }
+.order-drawer { display: grid; gap: 11px; grid-template-columns: minmax(0,1fr); }
+.order-drawer > .text-link, .order-form > .button { justify-self: start; }
+.order-drawer h3 { margin: 0 0 4px; font-size: 14px; }
+.order-meter { display: flex; align-items: stretch; gap: 2px; background: var(--line); border-radius: 30px; height: 10px; overflow: hidden; }
+.order-meter i { display: block; height: 100%; }
+.order-meter .received { background: #417e5c; }.order-meter .canceled { background: #adb5ae; }.order-meter .outstanding { background: #dbad64; }
+.order-drawer-tools { justify-content: start; }
+.order-lines .studio-simple-list { padding: 0; }
+.order-lines .order-highlight { background: var(--wash-deep); }
+.order-lines li { display: grid; grid-template-columns: minmax(0,1fr); }
+.order-dates { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; color: var(--muted); }
+.order-qty { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; margin: 3px 0 0; }
+.order-qty > div { padding: 5px 6px; border-radius: 6px; background: var(--wash-deep); }
+.order-qty dt { font-size: 10px; color: var(--muted); }
+.order-qty dd { margin: 0; font-weight: 670; font-variant-numeric: tabular-nums; }
+.supply-cut-chips { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 5px; }
+.supply-cut-chips button[aria-pressed="true"] { color: var(--green); background: var(--sage); border-color: var(--line-accent); }
+.order-form { border: 1px solid var(--line); border-radius: 10px; background: var(--wash); padding: 10px; }
+.order-form .ledger-table-note { padding: 0; border: 0; }
+@media(max-width:590px) {
+  .supply-cut-chips { flex-basis: 100%; }
+  .supply-draft { padding-left: 11px; padding-right: 11px; }
+  .order-fields { grid-template-columns: minmax(0,1fr); }
+}
+
+.order-row-link { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; }
+.order-row-link svg, .order-mobile-label { display: none; }
+@media(max-width:660px) {
+  /* One semantic table: narrower viewports stack the same information into order cards. */
+  .supply-order-table { padding: 10px; }
+  .supply-order-table table { display: block; min-width: 0; }
+  .supply-order-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  .supply-order-table tbody { display: grid; gap: 9px; }
+  .supply-order-table tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); padding: 9px 10px 10px; border: 1px solid var(--line); border-radius: 11px; gap: 4px 7px; }
+  .supply-order-table td { display: block; min-width: 0; padding: 0; border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+  .supply-order-table td:nth-child(-n+2) { grid-column: 1 / -1; }
+  .supply-order-table td:nth-child(n+3) { background: var(--wash-deep); padding: 5px 6px; border-radius: 6px; }
+  .supply-order-table td:nth-child(2) { margin: 2px 0 4px; }
+  .order-row-link { min-height: 33px; width: 100%; }
+  .order-row-link svg { display: block; color: var(--green); flex-shrink: 0; }
+  .order-mobile-label { display: block; color: var(--muted); font-size: 10.3px; font-weight: 720; margin-bottom: 2px; }
+}

@@ -1,0 +1,73 @@
+{
+  "rules": "TRY-SELLER-1",
+  "dataset": "synthetic",
+  "sellerId": "123456",
+  "cases": [
+    {
+      "batch": "TY-1114-A",
+      "paymentId": "9007199254740993",
+      "pageFile": "payment-order.json",
+      "bankState": "recorded",
+      "bankRef": "SYNTH-BANK-17"
+    },
+    {
+      "batch": "TY-1116-B",
+      "paymentId": "9007199254740994",
+      "pageFile": "payment-order.json",
+      "bankState": "recorded",
+      "bankRef": "SYNTH-BANK-17"
+    },
+    {
+      "batch": "TY-1117-C",
+      "paymentId": "9007199254740995",
+      "pageFile": "payment-order.json",
+      "bankState": "waiting",
+      "bankRef": "SYNTH-BANK-17"
+    }
+  ],
+  "reviewedEvidence": null,
+  "reviews": [
+    {
+      "key": "TY-1114-A/platform/refund/R-01",
+      "state": "documented",
+      "ref": "ST-03",
+      "note": "Dağıtımda 140,25 TL iade, ekstrede 152,25 TL kesinti. 12 TL fark aynı iade kaydına bağlı; neden otomatik olarak doğrulanmadı."
+    },
+    {
+      "key": "TY-1114-A/platform/charge/F-01",
+      "state": "documented",
+      "ref": "ST-04",
+      "note": "F-01 komisyonu ekstreden 0,01 TL daha düşük. İki kayıt ayrı; yuvarlama varsayılmadı."
+    },
+    {
+      "key": "TY-1114-A/platform/unlinked",
+      "state": "data_gap",
+      "ref": "ST-06",
+      "note": "4,89 TL ekstre satırının satış ya da gider bağlantısı bilinmiyor."
+    },
+    {
+      "key": "TY-1114-A/bank/difference",
+      "state": "documented",
+      "ref": "SYNTH-BANK-17",
+      "note": "BK-01 ve BK-02 toplamı 792,35 TL; 796,35 TL ekstreden 4 TL düşük. Banka masrafı olarak sınıflandırılmadı."
+    },
+    {
+      "key": "TY-1116-B/platform/sale/S-01",
+      "state": "documented",
+      "ref": "ST-07",
+      "note": "S-01 satırında ekstre, dağıtımdan 2 TL düşük."
+    },
+    {
+      "key": "TY-1116-B/platform/sale/S-03",
+      "state": "documented",
+      "ref": "ST-08",
+      "note": "S-03 satırında ekstre, dağıtımdan 2 TL yüksek. Diğer satırın farkını kapatır ama iki ayrı bulgu kalır."
+    },
+    {
+      "key": "TY-1117-C/bank/pending",
+      "state": "data_gap",
+      "ref": "SYNTH-BANK-17",
+      "note": "17 Kasım kesiminde bu hakediş için banka hareketi yok. PAID pazaryeri kaydıyla sınırlı."
+    }
+  ]
+}

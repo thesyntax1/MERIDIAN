@@ -1,0 +1,54 @@
+{
+  "totalElements": 3,
+  "totalPages": 1,
+  "page": 0,
+  "size": 20,
+  "content": [
+    {
+      "supplierId": 9007199254741103,
+      "orderNumber": "9101010",
+      "shipmentPackageId": 9223372036854775807,
+      "orderCountryCode": "TR",
+      "currencyCode": "TRY",
+      "shipmentPackageStatus": "Created",
+      "status": "Created",
+      "createdBy": "split",
+      "originPackageIds": [9223372036854775805],
+      "lines": [
+        {"lineId":9007199254741210,"sellerId":9007199254741103,"currencyCode":"TRY","orderLineItemStatusName":"Created","quantity":3,"stockCode":"SYN-T10-SAME-SKU"},
+        {"lineId":9007199254741212,"sellerId":9007199254741103,"currencyCode":"TRY","orderLineItemStatusName":"Created","quantity":2,"stockCode":"SYN-T10-SAME-SKU"}
+      ]
+    },
+    {
+      "supplierId": 9007199254741103,
+      "orderNumber": "9101010",
+      "shipmentPackageId": 9223372036854775805,
+      "orderCountryCode": "TR",
+      "currencyCode": "TRY",
+      "shipmentPackageStatus": "UnPacked",
+      "status": "UnPacked",
+      "createdBy": "order-creation",
+      "originPackageIds": null,
+      "lines": [
+        {"lineId":9007199254741201,"sellerId":9007199254741103,"currencyCode":"TRY","orderLineItemStatusName":"UnPacked","quantity":4,"stockCode":"SYN-T10-SAME-SKU"},
+        {"lineId":9007199254741202,"sellerId":9007199254741103,"currencyCode":"TRY","orderLineItemStatusName":"UnPacked","quantity":3,"stockCode":"SYN-T10-SAME-SKU"},
+        {"lineId":9007199254741203,"sellerId":9007199254741103,"currencyCode":"TRY","orderLineItemStatusName":"UnPacked","quantity":2,"stockCode":"SYN-T10-SAME-SKU"}
+      ]
+    },
+    {
+      "supplierId": 9007199254741103,
+      "orderNumber": "9101010",
+      "shipmentPackageId": 9223372036854775806,
+      "orderCountryCode": "TR",
+      "currencyCode": "TRY",
+      "shipmentPackageStatus": "Created",
+      "status": "Created",
+      "createdBy": "split",
+      "originPackageIds": ["9223372036854775805"],
+      "lines": [
+        {"lineId":9007199254741211,"sellerId":"9007199254741103","currencyCode":"TRY","orderLineItemStatusName":"Created","quantity":3,"stockCode":"SYN-T10-SAME-SKU"},
+        {"lineId":"9007199254741210","sellerId":9007199254741103,"currencyCode":"TRY","orderLineItemStatusName":"Created","quantity":1,"stockCode":"SYN-T10-SAME-SKU"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "page": 1,
+  "size": 500,
+  "totalPages": 2,
+  "totalElements": 501,
+  "content": [
+    {"id":"9007199254742500","sellerId":9007199254741011,"affiliate":"TRENDYOLTR","transactionType":"Satış","transactionDate":1795035599999,"orderNumber":"9071200","shipmentPackageId":9223372036854775307,"storeId":null,"debt":0.0000,"credit":81.7600,"currency":"TRY"}
+  ]
+}

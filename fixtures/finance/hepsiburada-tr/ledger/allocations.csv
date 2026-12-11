@@ -1,0 +1,7 @@
+event_id,date,channel,batch_id,source_kind,source_id,amount,reverses
+HB-ALLOC-A1,2026-11-09,Hepsiburada,HB-PAYOUT-A,sale,HB-SALE-A,100.00,
+HB-ALLOC-A2,2026-11-09,Hepsiburada,HB-PAYOUT-A,refund,HB-REFUND-A,-25.00,
+HB-ALLOC-A3,2026-11-09,Hepsiburada,HB-PAYOUT-A,charge,HB-FEE-A,-10.00,
+HB-ALLOC-B1,2026-11-10,Hepsiburada,HB-PAYOUT-B,sale,HB-SALE-B1,250.00,
+HB-ALLOC-B2,2026-11-10,Hepsiburada,HB-PAYOUT-B,sale,HB-SALE-B2,210.00,
+HB-ALLOC-C1,2026-11-10,Hepsiburada,HB-PAYOUT-C,sale,HB-SALE-C,150.00,

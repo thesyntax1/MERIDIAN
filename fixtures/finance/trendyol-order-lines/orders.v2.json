@@ -1,0 +1,41 @@
+{
+  "totalElements": 1,
+  "totalPages": 1,
+  "page": 0,
+  "size": 1,
+  "content": [
+    {
+      "orderNumber": "9010100",
+      "supplierId": 9007199254741011,
+      "shipmentPackageId": 9223372036854775807,
+      "orderCountryCode": "TR",
+      "currencyCode": "TRY",
+      "shipmentPackageStatus": "Delivered",
+      "status": "Delivered",
+      "createdBy": "order-creation",
+      "originPackageIds": null,
+      "micro": false,
+      "is4P": false,
+      "3pByTrendyol": false,
+      "lines": [
+        {
+          "lineId": 9007199254741052,
+          "sellerId": 9007199254741011,
+          "currencyCode": "TRY",
+          "orderLineItemStatusName": "Delivered",
+          "quantity": 2,
+          "stockCode": "SYNTHETIC-A",
+          "discountDetails": [{ "lineItemId": "9010501" }, { "lineItemId": "9010502" }]
+        },
+        {
+          "lineId": 9007199254741053,
+          "sellerId": "9007199254741011",
+          "currencyCode": "TRY",
+          "orderLineItemStatusName": "Delivered",
+          "quantity": 3,
+          "stockCode": "SYNTHETIC-B"
+        }
+      ]
+    }
+  ]
+}

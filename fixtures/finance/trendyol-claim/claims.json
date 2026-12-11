@@ -1,0 +1,36 @@
+{
+  "totalElements": 1,
+  "totalPages": 1,
+  "page": 0,
+  "size": 1,
+  "content": [
+    {
+      "id": "6214bc46-48d1-4a30-82d6-9abe071e3dc1",
+      "claimId": "6214bc46-48d1-4a30-82d6-9abe071e3dc1",
+      "orderNumber": "9010100",
+      "channelId": 1,
+      "claimDate": 1794862800000,
+      "lastModifiedDate": 1794949200000,
+      "orderShipmentPackageId": 9007199254741141,
+      "orderOutboundPackageId": 9223372036854775807,
+      "items": [
+        {
+          "orderLine": { "id": 9007199254741100 },
+          "claimItems": [
+            {
+              "id": "c1300aa0-62ad-4021-a88d-ffd1dabf6101",
+              "orderLineItemId": 9007199254741102,
+              "claimItemStatus": { "name": "Created" },
+              "acceptedBySeller": true
+            },
+            {
+              "id": "c1300aa0-62ad-4021-a88d-ffd1dabf6102",
+              "orderLineItemId": 9007199254741103,
+              "claimItemStatus": { "name": "Accepted" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

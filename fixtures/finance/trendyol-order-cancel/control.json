@@ -1,0 +1,22 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-ORDER-CANCEL-1",
+  "synthetic": true,
+  "apiVersion": "v2",
+  "market": "TR",
+  "currency": "TRY",
+  "captureRef": "SYN-T09-PARTIAL-CANCEL-01",
+  "sellerId": "9007199254741101",
+  "orderNumber": "9090909",
+  "originalPackageId": "9223372036854775807",
+  "replacementPackageId": "9223372036854775806",
+  "expectedOriginalLineCount": 3,
+  "expectedReplacementLineCount": 2,
+  "expectedOriginalUnitCount": 8,
+  "expectedRemainingUnitCount": 5,
+  "expectedCancelledUnitCount": 3,
+  "expectedLines": [
+    {"originalLineId":"9007199254740994","originalQuantity":2,"remainingQuantity":0,"cancelledQuantity":2,"replacementLineId":null},
+    {"originalLineId":"9007199254740995","originalQuantity":3,"remainingQuantity":3,"cancelledQuantity":0,"replacementLineId":"9007199254740997"},
+    {"originalLineId":"9007199254740993","originalQuantity":3,"remainingQuantity":2,"cancelledQuantity":1,"replacementLineId":"9007199254740996"}
+  ]
+}

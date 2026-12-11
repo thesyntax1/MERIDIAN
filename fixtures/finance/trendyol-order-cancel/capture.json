@@ -1,0 +1,14 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-ORDER-CANCEL-1",
+  "synthetic": true,
+  "apiVersion": "v2",
+  "market": "TR",
+  "currency": "TRY",
+  "captureRef": "SYN-T09-PARTIAL-CANCEL-01",
+  "sellerId": "9007199254741101",
+  "orderNumber": "9090909",
+  "originalPackageId": "9223372036854775807",
+  "replacementPackageId": "9223372036854775806",
+  "beforeSha256": "890ee9a54644e56dc013435ec9b46d0ba69a837d4e197765eb469d8d8b2f8cfa",
+  "afterSha256": "978a79f213cdb251b279ad1d8cd78bb710b140a3c05d22955c560f9702455f3a"
+}

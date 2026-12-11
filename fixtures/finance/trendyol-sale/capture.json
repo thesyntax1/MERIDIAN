@@ -1,0 +1,10 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-SALE-1",
+  "synthetic": true,
+  "sellerId": "9007199254741011",
+  "market": "TR",
+  "currency": "TRY",
+  "transactionType": "Sale",
+  "fromMillis": 1794596400000,
+  "untilMillis": 1794690000000
+}

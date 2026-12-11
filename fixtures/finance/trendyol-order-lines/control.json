@@ -1,0 +1,16 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-ORDER-LINES-1",
+  "synthetic": true,
+  "apiVersion": "v2",
+  "market": "TR",
+  "currency": "TRY",
+  "sellerId": "9007199254741011",
+  "orderNumber": "9010100",
+  "shipmentPackageId": "9223372036854775807",
+  "expectedLineCount": 2,
+  "expectedUnitCount": 5,
+  "expectedLines": [
+    { "lineId": "9007199254741053", "quantity": 3 },
+    { "lineId": "9007199254741052", "quantity": 2 }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "page": 0,
+  "size": 10,
+  "totalPages": 1,
+  "totalElements": 1,
+  "content": [
+    {
+      "id": 9007199254740993,
+      "status": "PAID",
+      "amount": 796.35,
+      "payoutDate": 1794609000000,
+      "paymentType": "PAYMENT",
+      "sellerId": 123456,
+      "regionId": 1,
+      "regionName": "Türkiye",
+      "regionCode": "TR"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-RETURN-1",
+  "synthetic": true,
+  "market": "TR",
+  "currency": "TRY",
+  "service": "settlements",
+  "transactionType": "Return",
+  "sellerId": "9007199254741011",
+  "fromMillis": 1794949200000,
+  "untilMillis": 1795035600000
+}

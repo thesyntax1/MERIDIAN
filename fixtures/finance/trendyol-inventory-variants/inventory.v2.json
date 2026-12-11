@@ -1,0 +1,33 @@
+{
+  "totalElements": 1,
+  "totalPages": 1,
+  "page": 0,
+  "size": 1,
+  "nextPageToken": "synthetic-T12-cursor",
+  "content": [
+    {
+      "contentId": 9007199254741040,
+      "productMainId": "00042",
+      "variants": [
+        {
+          "variantId": 9223372036854775806,
+          "barcode": "0004210000017",
+          "salePrice": 619.99,
+          "listPrice": 689.99,
+          "quantity": 0,
+          "stockCode": "000740",
+          "stockLastModifiedDate": null
+        },
+        {
+          "variantId": 9223372036854775807,
+          "barcode": "0004210000018",
+          "salePrice": 629.99,
+          "listPrice": 689.99,
+          "quantity": 12,
+          "stockCode": "000740",
+          "stockLastModifiedDate": 1794927600000
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+event_id,date,channel,batch_id,amount
+HB-BANK-A,2026-11-13,Hepsiburada,HB-PAYOUT-A,25.00
+HB-BANK-A2,2026-11-13,Hepsiburada,HB-PAYOUT-A,40.00
+HB-BANK-B,2026-11-15,Hepsiburada,HB-PAYOUT-B,460.00

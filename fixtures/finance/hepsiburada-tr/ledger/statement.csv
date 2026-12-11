@@ -1,0 +1,7 @@
+event_id,date,channel,batch_id,source_kind,source_id,amount
+HB-STMT-A1,2026-11-11,Hepsiburada,HB-PAYOUT-A,sale,HB-SALE-A,100.00
+HB-STMT-A2,2026-11-11,Hepsiburada,HB-PAYOUT-A,refund,HB-REFUND-A,-25.00
+HB-STMT-A3,2026-11-11,Hepsiburada,HB-PAYOUT-A,charge,HB-FEE-A,-10.00
+HB-STMT-B1,2026-11-12,Hepsiburada,HB-PAYOUT-B,sale,HB-SALE-B1,250.00
+HB-STMT-B2,2026-11-12,Hepsiburada,HB-PAYOUT-B,sale,HB-SALE-B2,210.00
+HB-STMT-C1,2026-11-14,Hepsiburada,HB-PAYOUT-C,sale,HB-SALE-C,150.00

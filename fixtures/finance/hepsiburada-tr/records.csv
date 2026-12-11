@@ -1,0 +1,7 @@
+source_ref,kind,record_id,order_id,line_id,effective_on,currency,amount
+HB-SYNTH,order_line,,HB-ORDER-A,HB-LINE-1,2026-11-06,TRY,100.00
+HB-SYNTH,order_line,,HB-ORDER-B,HB-LINE-1,2026-11-07,TRY,200.00
+HB-SYNTH,refund,HB-REFUND-A,HB-ORDER-A,HB-LINE-1,2026-11-08,TRY,25.00
+HB-SYNTH,charge,HB-FEE-A,HB-ORDER-A,HB-LINE-1,2026-11-08,TRY,-10.00
+HB-SYNTH,charge,HB-ADJ-A,,,2026-11-09,TRY,-2.00
+HB-SYNTH,statement,HB-STATEMENT-A,,,2026-11-10,TRY,281.00

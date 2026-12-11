@@ -1,0 +1,43 @@
+{
+  "page": 0,
+  "size": 500,
+  "totalPages": 1,
+  "totalElements": 2,
+  "content": [
+    {
+      "id": 9007199254740992,
+      "sellerId": 9007199254741011,
+      "transactionType": "Satış",
+      "transactionDate": 1794603599999,
+      "orderNumber": "9010100",
+      "shipmentPackageId": 9223372036854775807,
+      "paymentOrderId": 9007199254741003,
+      "paymentDate": 1794949200000,
+      "storeId": null,
+      "country": "Türkiye",
+      "affiliate": "TRENDYOLTR",
+      "debt": 0.0000,
+      "credit": 449.9900,
+      "commissionAmount": 67.4985,
+      "sellerRevenue": 382.4915
+    },
+    {
+      "id": 9007199254740993,
+      "sellerId": "9007199254741011",
+      "transactionType": "Satış",
+      "transactionDate": 1794603600000,
+      "orderNumber": "9010101",
+      "shipmentPackageId": 9223372036854775806,
+      "paymentOrderId": null,
+      "paymentDate": null,
+      "storeId": null,
+      "country": "Türkiye",
+      "affiliate": "TRENDYOLTR",
+      "currency": "TRY",
+      "debt": 0,
+      "credit": 699.99,
+      "commissionAmount": 104.9985,
+      "sellerRevenue": 594.9915
+    }
+  ]
+}

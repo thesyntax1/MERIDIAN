@@ -1,0 +1,23 @@
+{
+  "totalElements": 2,
+  "totalPages": 2,
+  "page": 0,
+  "size": 1,
+  "nextPageToken": "synthetic-T16-cursor-0",
+  "content": [
+    {
+      "contentId": 9007199254741041,
+      "productMainId": "00043",
+      "variants": [
+        {
+          "variantId": 9223372036854775807,
+          "barcode": "0004310000018",
+          "stockCode": "000915",
+          "quantity": 4,
+          "stockLastModifiedDate": 1795008600000,
+          "salePrice": 729.99
+        }
+      ]
+    }
+  ]
+}

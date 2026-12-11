@@ -1,0 +1,5 @@
+source_ref,kind,currency,record_count,total_minor,control_ref
+HB-SYNTH,order_line,TRY,2,30000,CTRL-HB-ORDER
+HB-SYNTH,refund,TRY,1,2500,CTRL-HB-REFUND
+HB-SYNTH,charge,TRY,2,-1200,CTRL-HB-CHARGE
+HB-SYNTH,statement,TRY,1,28100,CTRL-HB-STATEMENT

@@ -1,0 +1,2 @@
+# The local page proof binds exact UTF-8 bytes, including line endings.
+*.json text eol=lf

@@ -1,0 +1,38 @@
+{
+  "page": 0,
+  "size": 10,
+  "totalPages": 1,
+  "totalElements": 3,
+  "content": [
+    {
+      "id": 9007199254740993,
+      "status": "PAID",
+      "amount": 796.35,
+      "payoutDate": 1794650400000,
+      "paymentType": "PAYMENT",
+      "sellerId": 123456,
+      "regionCode": "TR",
+      "currency": "TRY"
+    },
+    {
+      "id": 9007199254740994,
+      "status": "PAID",
+      "amount": 460,
+      "payoutDate": 1794823200000,
+      "paymentType": "PAYMENT",
+      "sellerId": 123456,
+      "regionCode": "TR",
+      "currency": "TRY"
+    },
+    {
+      "id": 9007199254740995,
+      "status": "PAID",
+      "amount": 150,
+      "payoutDate": 1794909600000,
+      "paymentType": "PAYMENT",
+      "sellerId": 123456,
+      "regionCode": "TR",
+      "currency": "TRY"
+    }
+  ]
+}

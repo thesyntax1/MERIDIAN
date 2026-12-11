@@ -1,0 +1,17 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-RETURN-1",
+  "synthetic": true,
+  "market": "TR",
+  "currency": "TRY",
+  "service": "settlements",
+  "transactionType": "Return",
+  "sellerId": "9007199254741011",
+  "fromMillis": 1794949200000,
+  "untilMillis": 1795035600000,
+  "expectedStatementId": "9007199254740994",
+  "expectedOrderNumber": "09010200",
+  "expectedTransactionMillis": "1794949200123",
+  "expectedIstanbulDay": "2026-11-18",
+  "expectedDirection": "debit",
+  "expectedDebtMinor": "18749"
+}

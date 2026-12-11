@@ -1,0 +1,73 @@
+/* Liquidity desk — separate actual cut, forecast and stress. */
+.cash-page > *, .cash-overview, .cash-form, .cash-exposure, .cash-purchase { min-width: 0; }
+.cash-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(143px,100%),1fr)); gap: 11px 9px; padding: 8px 16px 14px; }
+.cash-fields .field-label, .cash-input-box .field-label { min-width: 0; }
+.cash-fields input, .cash-input-box input:not([type=file]), .cash-input-box textarea { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; min-height: 35px; color: var(--ink); background: var(--surface); font-size: 12px; }
+.cash-fields .ledger-select, .cash-input-box .ledger-select { width: 100%; }
+.cash-form-foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; padding: 0 16px 14px; gap: 8px 12px; }
+.cash-form-foot .studio-check { margin-right: auto; }
+.cash-input-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 0 16px 12px; }
+.cash-input-box { min-width: 0; display: grid; gap: 6px; align-content: start; padding: 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--frame); }
+.cash-input-box h3 { font-size: 13px; }
+.cash-input-box p, .cash-follow-note { font-size: 11.5px; color: var(--muted); }
+.cash-input-box textarea { font-family: ui-monospace, monospace; resize: vertical; }
+.cash-input-box > .text-link { justify-self: start; text-align: start; }
+.cash-buttons, .cash-source-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cash-overview .panel-head, .cash-purchase .panel-head, .cash-exposure .panel-head { flex-wrap: wrap; gap: 7px; }
+.cash-overview-grid { min-width: 0; display: grid; grid-template-columns: minmax(0, 2.8fr) minmax(210px, 1fr); padding: 0 14px 12px; gap: 12px; }
+.cash-chart { min-width: 0; margin: 0; border: 1px solid var(--line); background: linear-gradient(180deg,var(--frame),var(--surface)); border-radius: 10px; padding: 10px 10px 5px; }
+.cash-chart figcaption { display: flex; flex-wrap: wrap; gap: 6px 13px; font-size: 11px; font-weight: 610; color: var(--muted); padding: 0 4px 2px; }
+.cash-chart figcaption span { display: inline-flex; align-items: center; gap: 5px; }
+.cash-chart figcaption i { width: 14px; height: 0; border-bottom: 2px solid var(--chart-gross); }
+.cash-chart figcaption span:nth-child(2) i { border-color: var(--chart-stress); border-bottom-style: dashed; }
+.cash-chart figcaption span:nth-child(3) i { border-color: var(--chart-axis); border-bottom-style: dotted; }
+.cash-svg-frame { overflow-x: auto; }
+.cash-chart svg { display: block; width: 100%; height: auto; min-width: 430px; color: var(--muted); }
+.cash-chart text { fill: currentColor; font-size: 12px; font-variant-numeric: tabular-nums; }
+.cash-gridline { stroke: var(--chart-grid); }
+.cash-floor-line { stroke: var(--chart-axis); stroke-dasharray: 2 4; stroke-width: 1.4; }
+.cash-area { fill: var(--sage); opacity: .43; }
+.cash-normal-line, .cash-stress-line { fill: none; stroke: var(--chart-gross); stroke-width: 2.6; stroke-linejoin: round; }
+.cash-stress-line { stroke: var(--chart-stress); stroke-dasharray: 6 4; }
+.cash-stress-dot { fill: var(--chart-stress); stroke: var(--surface); stroke-width: 1.4; }
+.cash-explain { min-width: 0; border-radius: 9px; border: 1px solid var(--line); padding: 11px; display: grid; align-content: start; gap: 6px; background: var(--frame); }
+.cash-explain > .badge { justify-self: start; }
+.cash-explain h3 { font-size: 13px; }
+.cash-explain p { font-size: 11.5px; color: var(--muted); }
+.cash-explain .detail-list div { gap: 7px; flex-wrap: wrap; }
+.cash-explain .text-link { justify-self: start; text-align: start; }
+.cash-room-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; padding: 0 16px 12px; }
+.cash-room-grid > div { display: flex; gap: 8px; align-items: start; min-width: 0; background: var(--sage); border: 1px solid var(--line); padding: 10px; border-radius: 8px; }
+.cash-room-grid > div:nth-child(2) { background: var(--warn-bg); border-color: var(--warn-border); }
+.cash-room-grid svg { color: var(--green); margin-top: 2px; }
+.cash-room-grid span { min-width: 0; overflow-wrap: anywhere; }
+.cash-room-grid :is(strong,b,small) { display: block; }
+.cash-room-grid b { font: 800 20px/1.35 var(--heading); font-variant-numeric: tabular-nums; }
+.cash-room-grid small { color: var(--muted); font-size: 11px; }
+.cash-table .segmented button { display: inline-flex; align-items: center; gap: 5px; }
+.cash-decision { border-top: 1px solid var(--line); min-width: 0; }
+.cash-decision summary { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 5px 9px; padding: 9px 13px; cursor: pointer; min-width: 0; list-style: none; }
+.cash-decision summary::-webkit-details-marker { display: none; }
+.cash-decision summary > span { min-width: 0; overflow-wrap: anywhere; }
+.cash-decision summary strong::before { content: "+"; color: var(--green); margin-right: 6px; }
+.cash-decision[open] summary strong::before { content: "−"; }
+.cash-decision summary:hover, .cash-decision[open] summary { background: var(--wash); }
+.cash-decision small { display: block; color: var(--muted); font-size: 11px; }
+.cash-decision-amount { font-size: 12px; font-weight: 670; font-variant-numeric: tabular-nums; }
+.cash-decision .badge { white-space: normal; }
+.cash-decision-body { padding: 6px 13px 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.cash-decision-body p { margin-bottom: 5px; }
+.cash-decision-body .detail-list { margin-bottom: 5px; }
+.cash-follow-note { padding: 0 4px; margin-top: -9px; }
+@media(max-width:1050px) { .cash-overview-grid { grid-template-columns: minmax(0,1fr); } }
+@media(max-width:580px) {
+  .cash-input-grid, .cash-room-grid { grid-template-columns: minmax(0,1fr); }
+  .cash-overview-grid { padding-left: 9px; padding-right: 9px; }
+  .cash-decision summary { grid-template-columns: minmax(0,1fr) auto; }
+  .cash-decision summary > .badge { grid-column: 1 / -1; justify-self: start; }
+  .cash-table .segmented { max-width: 100%; }
+  .cash-table .segmented button { font-size: 11px; }
+}
+
+.cash-draft-note { padding: 0 16px; color: var(--muted); font-size: 12px; }
+#nakit-taslagi { scroll-margin-top: 75px; }

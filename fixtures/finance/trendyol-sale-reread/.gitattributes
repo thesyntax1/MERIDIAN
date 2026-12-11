@@ -1,0 +1,2 @@
+# Preserve pinned source and comparison bytes on all checkouts.
+*.json text eol=lf

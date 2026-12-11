@@ -1,0 +1,23 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-SALE-PAGES-1",
+  "synthetic": true,
+  "service": "settlements",
+  "market": "TR",
+  "currency": "TRY",
+  "transactionType": "Sale",
+  "captureRef": "SYN-T08-CUT-02",
+  "sellerId": "9007199254741011",
+  "fromMillis": 1794949200000,
+  "untilMillis": 1795035600000,
+  "pageSize": 500,
+  "pages": [
+    {
+      "page": 0,
+      "sha256": "b960b729bf2ce3b16bc4ccdce0b5936ec06d1b447d5930158c2d09c4739af563"
+    },
+    {
+      "page": 1,
+      "sha256": "5b533f975a295f98a4438be2f64044211c0d3ec459d7a5708e4cef1ba71fc544"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-ORDER-SPLIT-1",
+  "synthetic": true,
+  "apiVersion": "v2",
+  "market": "TR",
+  "currency": "TRY",
+  "captureRef": "SYN-T10-SPLIT-01",
+  "sellerId": "9007199254741103",
+  "orderNumber": "9101010",
+  "originalPackageId": "9223372036854775805",
+  "splitPackageIds": ["9223372036854775807", "9223372036854775806"],
+  "expectedOriginalLineCount": 3,
+  "expectedOriginalUnitCount": 9,
+  "expectedPackages": [
+    {"shipmentPackageId":"9223372036854775807","expectedLineCount":2,"expectedUnitCount":5},
+    {"shipmentPackageId":"9223372036854775806","expectedLineCount":2,"expectedUnitCount":4}
+  ],
+  "expectedLines": [
+    {"originalLineId":"9007199254741203","originalQuantity":2,"allocations":[
+      {"shipmentPackageId":"9223372036854775807","lineId":"9007199254741212","quantity":2}
+    ]},
+    {"originalLineId":"9007199254741201","originalQuantity":4,"allocations":[
+      {"shipmentPackageId":"9223372036854775806","lineId":"9007199254741210","quantity":1},
+      {"shipmentPackageId":"9223372036854775807","lineId":"9007199254741210","quantity":3}
+    ]},
+    {"originalLineId":"9007199254741202","originalQuantity":3,"allocations":[
+      {"shipmentPackageId":"9223372036854775806","lineId":"9007199254741211","quantity":3}
+    ]}
+  ]
+}

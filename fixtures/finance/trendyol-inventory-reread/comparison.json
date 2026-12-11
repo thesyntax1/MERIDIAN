@@ -1,0 +1,6 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-INVENTORY-REREAD-1",
+  "synthetic": true,
+  "beforeEvidenceSha256": "00bc2287b9962353855a1767ba2d89cf1ec5f045f3a55721ff400ebdb0fc3dc5",
+  "afterEvidenceSha256": "ebed7dc310f1e0fbb37d7b992b29adf83fdacab0dbe1a226df615fefa910e056"
+}

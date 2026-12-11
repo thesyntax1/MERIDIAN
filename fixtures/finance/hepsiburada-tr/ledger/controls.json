@@ -1,0 +1,44 @@
+{
+  "from": "2026-11-06",
+  "to": "2026-11-17",
+  "channel": "Hepsiburada",
+  "profit": {
+    "orders": 3,
+    "gross": 71000,
+    "discounts": 0,
+    "refunds": 2500,
+    "netSales": 68500,
+    "expenses": 1000,
+    "result": 67500,
+    "missingCostLines": 4
+  },
+  "bankInPeriod": 52500,
+  "openCredits": 0,
+  "openDebits": 0,
+  "batches": {
+    "HB-PAYOUT-A": {
+      "expected": 6500,
+      "posted": 6500,
+      "bank": 6500,
+      "platformDelta": 0,
+      "bankDelta": 0,
+      "status": "amounts_equal"
+    },
+    "HB-PAYOUT-B": {
+      "expected": 46000,
+      "posted": 46000,
+      "bank": 46000,
+      "platformDelta": 0,
+      "bankDelta": 0,
+      "status": "amounts_equal"
+    },
+    "HB-PAYOUT-C": {
+      "expected": 15000,
+      "posted": 15000,
+      "bank": null,
+      "platformDelta": 0,
+      "bankDelta": null,
+      "status": "missing_bank"
+    }
+  }
+}

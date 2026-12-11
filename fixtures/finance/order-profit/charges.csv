@@ -1,0 +1,9 @@
+event_id,date,channel,sale_id,category,amount,cash_source
+C1,2026-11-06,Trendyol,E1,cogs,350.00,external
+C2,2026-11-06,Trendyol,E1,commission,120.00,platform
+C3,2026-11-06,Trendyol,E1,shipping,65.00,platform
+C4,2026-11-06,Trendyol,E1,advertising,100.00,external
+C5,2026-11-06,Trendyol,E1,operating,20.00,external
+C6,2026-11-06,Trendyol,E1,operating,25.00,external
+WH1,2026-11-06,Trendyol,E1,reserve,75.00,platform
+OH1,2026-11-07,Trendyol,,operating,100.00,external

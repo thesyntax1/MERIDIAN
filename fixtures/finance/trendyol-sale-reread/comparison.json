@@ -1,0 +1,12 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-SALE-REREAD-1",
+  "synthetic": true,
+  "before": {
+    "capturedAtMillis": 1795068000000,
+    "evidenceSha256": "60bb0643718eb1558b29f3b848e7b0d0fa88a7468212464cb634a416e51c6c56"
+  },
+  "after": {
+    "capturedAtMillis": 1795154400000,
+    "evidenceSha256": "a4683450583ed6d3be19adfd9d637e9157b84cbd023b453340ade70dcd806b82"
+  }
+}

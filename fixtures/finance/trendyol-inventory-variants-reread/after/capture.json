@@ -1,0 +1,22 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-INVENTORY-VARIANTS-1",
+  "synthetic": true,
+  "market": "TR",
+  "apiVersion": "v2",
+  "service": "approved/inventory-and-price",
+  "sellerId": "9007199254741011",
+  "contentId": "9007199254741040",
+  "productMainId": "00042",
+  "capturedAtMillis": 1795071600000,
+  "variants": [
+    {
+      "variantId": "9223372036854775807",
+      "barcode": "0004210000018"
+    },
+    {
+      "variantId": "9223372036854775806",
+      "barcode": "0004210000017"
+    }
+  ],
+  "pageSha256": "f4cafdad589d5a7bde5cda4232808984640f6cda6058a0cffb8ddad408207f86"
+}

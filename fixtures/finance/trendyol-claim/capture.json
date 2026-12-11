@@ -1,0 +1,9 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-CLAIM-1",
+  "synthetic": true,
+  "service": "getClaims",
+  "market": "TR",
+  "sellerId": "9007199254741011",
+  "claimId": "6214bc46-48d1-4a30-82d6-9abe071e3dc1",
+  "orderNumber": "9010100"
+}

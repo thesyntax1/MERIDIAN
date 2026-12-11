@@ -1,0 +1,2 @@
+# Preserve the byte-bound page fixtures across checkouts.
+*.json text eol=lf

@@ -1,0 +1,17 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-ORDER-SPLIT-1",
+  "synthetic": true,
+  "apiVersion": "v2",
+  "market": "TR",
+  "currency": "TRY",
+  "captureRef": "SYN-T10-SPLIT-01",
+  "sellerId": "9007199254741103",
+  "orderNumber": "9101010",
+  "originalPackageId": "9223372036854775805",
+  "splitPackageIds": [
+    "9223372036854775806",
+    "9223372036854775807"
+  ],
+  "beforeSha256": "ba670fde3df1a19fe2fed8734abb36e54664a10e2fb2f461e0e8d8c52f3b1c8e",
+  "afterSha256": "948c41045aa98d2ab755b88c21b9aedb77c582d2c165275f70f992ecc7f09bf8"
+}

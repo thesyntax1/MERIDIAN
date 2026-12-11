@@ -1,0 +1,16 @@
+source_ref,kind,currency,record_count,total_minor,control_ref
+TY-A,order_line,TRY,2,20000,CTRL-1
+TY-B,order_line,TRY,1,7500,CTRL-2
+TY-DE,order_line,EUR,1,12990,CTRL-3
+HB,order_line,TRY,1,10990,CTRL-4
+AMZ-TR,order_line,TRY,1,39990,CTRL-5
+AMZ-JP,order_line,JPY,1,3400,CTRL-6
+N11,order_line,TRY,1,8515,CTRL-7
+PAZ,order_line,TRY,1,4990,CTRL-8
+IKAS,order_line,TRY,1,25075,CTRL-9
+SHOP,order_line,USD,1,7225,CTRL-10
+WOO,order_line,KWD,1,12345,CTRL-11
+TY-A,refund,TRY,1,2005,CTRL-12
+TY-A,charge,TRY,1,-101,CTRL-13
+TY-A,statement,TRY,1,79635,CTRL-14
+TY-A,payment_order,TRY,1,79635,CTRL-15

@@ -1,0 +1,25 @@
+{
+  "from": "2026-11-06",
+  "to": "2026-11-18",
+  "channel": "Trendyol",
+  "profit": {
+    "orders": 6,
+    "gross": 206500,
+    "discounts": 4000,
+    "refunds": 16590,
+    "netSales": 185910,
+    "expenses": 96010,
+    "result": 89900,
+    "missingCostLines": 1
+  },
+  "bankInPeriod": 125235,
+  "openCredits": 8500,
+  "openDebits": 575,
+  "batches": {
+    "TY-1114-A": { "expected": 81325, "posted": 79635, "bank": 79235, "platformDelta": -1690, "bankDelta": -400, "status": "platform_gap" },
+    "TY-1116-B": { "expected": 46000, "posted": 46000, "bank": 46000, "platformDelta": 0, "bankDelta": 0, "status": "line_review" },
+    "TY-1117-C": { "expected": 15000, "posted": 15000, "bank": null, "platformDelta": 0, "bankDelta": null, "status": "missing_bank" },
+    "TY-1118-D": { "expected": 12000, "posted": null, "bank": null, "platformDelta": null, "bankDelta": null, "status": "missing_statement" },
+    "TY-1118-Z": { "expected": 0, "posted": 0, "bank": 0, "platformDelta": 0, "bankDelta": 0, "status": "amounts_equal" }
+  }
+}

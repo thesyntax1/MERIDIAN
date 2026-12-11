@@ -1,0 +1,2 @@
+event_id,date,channel,order_id,line_id,sku,product,units,gross,seller_discount
+E1,2026-11-06,Trendyol,CASE-320,L1,SKU-X,Kontrol ürünü,1,1000.00,0.00

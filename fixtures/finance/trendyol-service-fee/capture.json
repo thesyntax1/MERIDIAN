@@ -1,0 +1,12 @@
+{
+  "rules": "MERIDIAN-TRENDYOL-SERVICE-FEE-1",
+  "synthetic": true,
+  "market": "TR",
+  "currency": "TRY",
+  "service": "otherfinancials",
+  "transactionType": "DeductionInvoices",
+  "transactionSubType": "PlatformServiceFee",
+  "sellerId": "9007199254741011",
+  "fromMillis": 1794862800000,
+  "untilMillis": 1794949200000
+}

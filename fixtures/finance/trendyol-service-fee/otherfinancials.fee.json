@@ -1,0 +1,24 @@
+{
+  "page": 0,
+  "size": 500,
+  "totalPages": 1,
+  "totalElements": 1,
+  "content": [
+    {
+      "id": "SYN-T06-MOV-01",
+      "sellerId": 9007199254741011,
+      "affiliate": "TRENDYOLTR",
+      "country": "Türkiye",
+      "storeId": null,
+      "transactionType": "SENTETIK-HAM-ETIKET-T06",
+      "transactionDate": 1794949199999,
+      "receiptId": null,
+      "orderNumber": null,
+      "shipmentPackageId": null,
+      "paymentOrderId": 9223372036854775807,
+      "paymentDate": 1795035600000,
+      "debt": 83.4700,
+      "credit": 0.0000
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+name: Verify Meridian
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: meridian_test
+          POSTGRES_USER: meridian
+          POSTGRES_PASSWORD: validation-only-password
+        ports: [5432:5432]
+        options: >-
+          --health-cmd="pg_isready -U meridian -d meridian_test"
+          --health-interval=5s --health-timeout=4s --health-retries=12
+    env:
+      MERIDIAN_TEST_DATABASE_URL: postgresql://meridian:validation-only-password@127.0.0.1:5432/meridian_test
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Verify sample pilot controls
+        run: |
+          pilot_dir=$(mktemp -d)
+          npm run ledger:sample -- "$pilot_dir"
+          npm run ledger:verify -- "$pilot_dir"
+          npm run ledger:trendyol-check -- "$pilot_dir" fixtures/finance/trendyol-pilot/payment-order.sample.json 123456 9007199254740993 TY-1114-A
+      - name: Verify independent seller acceptance packet
+        run: |
+          acceptance_dir=$(mktemp -d)
+          npm run ledger:acceptance-sample -- "$acceptance_dir"
+          npm run ledger:acceptance -- "$acceptance_dir"
+      - name: Verify multi-platform source identity and exact currency controls
+        run: |
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          npm run -s sources:sample -- "$source_dir"
+          npm run -s sources:verify -- "$source_dir"
+      - name: Verify offline Trendyol TR source fixtures
+        run: |
+          npm run -s trendyol:sale-check
+          npm run -s trendyol:order-check
+          npm run -s trendyol:claim-check
+          npm run -s trendyol:inventory-check
+          npm run -s trendyol:return-check
+          npm run -s trendyol:service-fee-check
+          npm run -s trendyol:sale-pages-check
+          npm run -s trendyol:sale-reread-check
+          npm run -s trendyol:order-cancel-check
+          npm run -s trendyol:order-split-check
+          npm run -s trendyol:inventory-reread-check
+          npm run -s trendyol:inventory-variants-check
+          npm run -s trendyol:inventory-variants-reread-check
+          npm run -s trendyol:inventory-products-check
+          npm run -s trendyol:inventory-pages-check
+          npm run -s trendyol:inventory-pages-reread-check
+      - name: Verify sample stock plan controls
+        run: |
+          stock_dir=$(mktemp -d)
+          npm run stock:sample -- "$stock_dir"
+          npm run stock:verify -- "$stock_dir"
+      - name: Verify independent cash calendar controls
+        run: |
+          cash_dir=$(mktemp -d)
+          npm run cash:sample -- "$cash_dir"
+          npm run cash:verify -- "$cash_dir"
+      - run: npm run check
+      - name: Prepare native PostgreSQL tools for the rehearsal
+        run: |
+          bindir=$(pg_config --bindir 2>/dev/null || true)
+          for tool in initdb postgres pg_ctl createdb psql pg_dump pg_restore; do
+            if [ -z "$bindir" ] || [ ! -x "$bindir/$tool" ]; then
+              sudo apt-get update
+              sudo apt-get install --no-install-recommends -y postgresql postgresql-client libpq-dev
+              break
+            fi
+          done
+      - name: Rehearse private-pilot recovery, scoped removal and scoped financial return
+        run: npm run pilot:rehearse

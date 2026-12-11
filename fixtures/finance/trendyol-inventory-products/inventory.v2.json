@@ -1,0 +1,37 @@
+{
+  "totalElements": 2,
+  "totalPages": 1,
+  "page": 0,
+  "size": 2,
+  "nextPageToken": "synthetic-T14-cursor",
+  "content": [
+    {
+      "contentId": 9007199254741040,
+      "productMainId": "00042",
+      "variants": [
+        {
+          "variantId": 9223372036854775806,
+          "barcode": "0004210000017",
+          "stockCode": "000915",
+          "quantity": 0,
+          "stockLastModifiedDate": null,
+          "salePrice": 619.99
+        }
+      ]
+    },
+    {
+      "contentId": 9007199254741041,
+      "productMainId": "00043",
+      "variants": [
+        {
+          "variantId": 9223372036854775807,
+          "barcode": "0004310000018",
+          "stockCode": "000915",
+          "quantity": 9,
+          "stockLastModifiedDate": 1794927600000,
+          "salePrice": 729.99
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 256" fill="none">
+  <defs>
+    <linearGradient id="ink" x1="8" y1="128" x2="362" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#9bd6ad" stop-opacity=".02"/><stop offset=".7" stop-color="#b3d6a5" stop-opacity=".62"/><stop offset="1" stop-color="#a2cb9a" stop-opacity=".38"/></linearGradient>
+    <pattern id="grid" width="23" height="23" patternUnits="userSpaceOnUse"><path d="M23 0H0V23" stroke="#c2e4ac" stroke-opacity=".11" stroke-width=".7"/></pattern>
+    <radialGradient id="dot"><stop stop-color="#deefa5" stop-opacity=".3"/><stop offset="1" stop-color="#b5e08b" stop-opacity="0"/></radialGradient>
+  </defs>
+  <path fill="url(#grid)" d="M172 0h212v256H172z" opacity=".42"/>
+  <circle cx="276" cy="134" r="67" fill="url(#dot)"/>
+  <g transform="rotate(-23 276 134)" stroke="url(#ink)">
+    <ellipse cx="276" cy="134" rx="239" ry="106" opacity=".45"/>
+    <ellipse cx="276" cy="134" rx="211" ry="94" opacity=".52"/>
+    <ellipse cx="276" cy="134" rx="183" ry="82" opacity=".57"/>
+    <ellipse cx="276" cy="134" rx="155" ry="70" opacity=".63"/>
+    <ellipse cx="276" cy="134" rx="129" ry="58" opacity=".70"/>
+    <ellipse cx="276" cy="134" rx="105" ry="46" opacity=".77"/>
+    <ellipse cx="276" cy="134" rx="81" ry="35" opacity=".85"/>
+    <ellipse cx="276" cy="134" rx="59" ry="25"/>
+    <ellipse cx="276" cy="134" rx="38" ry="15"/>
+  </g>
+  <path d="M276 47v170m-114-83h222" stroke="#d3edb3" stroke-opacity=".4" stroke-dasharray="1 5"/>
+  <g stroke="#d9eea5" stroke-opacity=".68"><path d="M267 134h18m-9-9v18M334 84h12m-6-6v12M219 188h10m-5-5v10"/></g>
+  <circle cx="276" cy="134" r="6" fill="#dff2a9" fill-opacity=".26"/><circle cx="276" cy="134" r="2.5" fill="#e0f5a2"/>
+  <circle cx="340" cy="84" r="2" fill="#e0f5a2"/>
+</svg>

@@ -1,0 +1,47 @@
+/* Route-only styles, using the shared appearance tokens. */
+.order-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 11px; padding: 12px 15px; }
+.order-scope > svg { color: var(--green); }
+.order-scope > span { flex: 1 1 230px; display: grid; min-width: 0; }
+.order-scope-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; }
+.order-scope small { font-size: 11.8px; color: var(--muted); }
+.order-filters { display: grid; grid-template-columns: minmax(150px, 1.15fr) repeat(3,minmax(120px,1fr)) auto; align-items: end; gap: 8px; padding: 5px 16px 14px; }
+.order-filters label { min-width: 0; }
+.order-filters .ledger-select { width: 100%; }
+.order-filters > button { min-height: 35px; }
+.orders-panel .table-scroll table { min-width: 565px; }
+.order-link { display: grid; gap: 2px; width: fit-content; max-width: 100%; text-align: start; color: var(--green-dark); border-radius: 4px; white-space: normal; overflow-wrap: anywhere; }
+.order-link small { color: var(--muted); }
+.order-link:hover strong, .order-result-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.order-result-link { display: inline-flex; gap: 6px; align-items: center; padding-block: 4px; color: var(--green-dark); font-weight: 780; }
+.negative-text .order-result-link { color: inherit; }
+.order-rollup .detail-list { margin: 0 16px 10px; }
+.order-rollup .detail-list dd, .order-bridge .detail-list dd, .order-record b { font-variant-numeric: tabular-nums; }
+.order-explain { overflow: hidden; }
+.order-explain-head { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; padding: clamp(14px, 2.3vw, 28px); background: linear-gradient(125deg,var(--sage),var(--surface)); border-bottom: 1px solid var(--line-soft); }
+.order-explain-head :is(h2,strong) { font: 800 clamp(22px, 3vw, 37px)/1.1 var(--heading); letter-spacing: -.043em; overflow-wrap: anywhere; }
+.order-explain-head h2 { margin: 5px 0; }
+.order-explain-head p, .order-explain-value :is(small,span) { font-size: 12px; color: var(--muted); }
+.order-explain-value { display: grid; justify-items: end; min-width: 0; gap: 3px; color: var(--green-dark); }
+.order-bridge { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; padding: 14px 17px; align-items: start; }
+.order-bridge .detail-list > div:last-child { background: var(--sage); }
+.order-method { padding: 9px 16px 12px; background: var(--frame); border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 12.5px; }
+.order-method p + p, .order-method .badge + p { margin-top: 5px; }
+.order-error { padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.order-evidence .ledger-records { margin: 0 14px 14px; }
+.order-record summary { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 8px; padding: 2px 0; }
+.order-record summary > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.order-record small { margin-left: 0; color: var(--muted); font-size: 11.5px; }
+.order-record .detail-list { margin: 0 9px 9px; }
+.order-payouts ul { list-style: none; padding: 0 17px 13px; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 11px; }
+.order-demo-label { justify-self: start; }
+@media (max-width: 760px) {
+  .order-filters { grid-template-columns: repeat(2,minmax(0,1fr)); padding-inline: 12px; }
+  .order-filters label:first-child { grid-column: span 2; }
+}
+@media (max-width: 490px) {
+  .order-explain-head { grid-template-columns: minmax(0,1fr); }
+  .order-explain-value { justify-items: start; border-top: 1px solid var(--line); padding-top: 8px; }
+  .order-bridge { grid-template-columns: minmax(0,1fr); padding: 10px; }
+  .order-bridge .detail-list { font-size: 12px; }
+  .order-record summary { padding: 4px 0; }
+}

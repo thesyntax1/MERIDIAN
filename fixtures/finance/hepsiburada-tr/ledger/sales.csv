@@ -1,0 +1,5 @@
+event_id,date,channel,order_id,line_id,sku,product,units,gross,seller_discount
+HB-SALE-A,2026-11-06,Hepsiburada,HB-ORDER-A,HB-LINE-1,HB-SKU-A,Örnek ürün A,1,100.00,0.00
+HB-SALE-B1,2026-11-07,Hepsiburada,HB-ORDER-B,HB-LINE-1,HB-SKU-B,Örnek ürün B1,1,250.00,0.00
+HB-SALE-B2,2026-11-07,Hepsiburada,HB-ORDER-B,HB-LINE-2,HB-SKU-B,Örnek ürün B2,1,210.00,0.00
+HB-SALE-C,2026-11-07,Hepsiburada,HB-ORDER-C,HB-LINE-1,HB-SKU-C,Örnek ürün C,1,150.00,0.00
