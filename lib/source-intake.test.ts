@@ -14,11 +14,13 @@ const pages = new Map([["payment-order.json", page]]);
 const proof = (patch: Partial<SourceSheets> = {}) => checkSourcePackage(readSourcePackage({ ...sample, ...patch }, pages));
 const rejects = (patch: Partial<SourceSheets>, code: string) => assert.throws(() => proof(patch), (error) => error instanceof SourceInputError && error.code === code);
 
-test("all nine target profiles fit the same accounting boundary, with orders scoped by store and market", () => {
+test("the legacy nine-target source fixture fits one accounting boundary, without implying the extended catalog is covered", () => {
   const result = proof();
   assert.equal(result.status, "source_check_pass");
   assert.equal(result.authorizesIntake, false);
-  assert.deepEqual(new Set(result.sources.map((p) => p.target)), new Set(platformTargets.map((p) => p.id)));
+  const legacyFixtureTargets = new Set(["trendyol-tr", "trendyol-global", "hepsiburada", "amazon", "n11", "pazarama", "ikas", "shopify", "woocommerce"]);
+  assert.deepEqual(new Set(result.sources.map((p) => p.target)), legacyFixtureTargets);
+  assert.equal(platformTargets.length, 13);
   assert.equal(result.sources.length, 11);
   assert.deepEqual(result.records, { read: 17, distinct: 16, repeats: 1, orders: 12 });
   assert.deepEqual(result.controls, { declared: 15, matched: 15 });

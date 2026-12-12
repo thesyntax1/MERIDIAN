@@ -5,10 +5,12 @@ import { ledgerHeaders, readLedgerFile } from "./ledger/input";
 import { LedgerError } from "./ledger/model";
 import { platformGroups, platformTargets } from "./platform-targets";
 
-test("the commercial roadmap includes both Trendyol scopes, both distinct local marketplaces, and all three store platforms", () => {
+test("the product catalog retains local launch targets and adds the extended global roadmap without implying connectors", () => {
   const byGroup = (group: typeof platformGroups[number]["id"]) => platformTargets.filter((target) => target.group === group).map(({ id }) => id);
-  assert.deepEqual(byGroup("marketplace"), ["trendyol-tr", "trendyol-global", "hepsiburada", "amazon", "n11", "pazarama"]);
+  assert.deepEqual(byGroup("marketplace"), ["trendyol-tr", "trendyol-global", "hepsiburada", "amazon", "n11", "pazarama", "ebay", "etsy", "walmart-marketplace", "tiktok-shop"]);
   assert.deepEqual(byGroup("storefront"), ["ikas", "shopify", "woocommerce"]);
+  const extended = new Set(["ebay", "etsy", "walmart-marketplace", "tiktok-shop"]);
+  assert.ok(platformTargets.filter(({ id }) => extended.has(id)).every(({ stage }) => stage === "planned"));
   assert.equal(new Set(platformTargets.map(({ id }) => id)).size, platformTargets.length);
   assert.deepEqual(platformTargets.filter(({ provider }) => provider === "trendyol").map(({ id }) => id), ["trendyol-tr", "trendyol-global"]);
   assert.notEqual(platformTargets.find(({ id }) => id === "n11")?.provider, platformTargets.find(({ id }) => id === "pazarama")?.provider);

@@ -42,6 +42,22 @@ export const platformTargets = [
     scope: "Türkiye", nextCheck: "Satıcı yetkisini, sipariş ve ödeme referanslarını doğrula.",
   },
   {
+    id: "ebay", provider: "ebay", label: "eBay", group: "marketplace", marketScope: "per-market", stage: "planned",
+    scope: "Pazar bazında", nextCheck: "Marketplace hesabı, sipariş, ücret ve payout raporlarını pazar başına doğrula.",
+  },
+  {
+    id: "etsy", provider: "etsy", label: "Etsy", group: "marketplace", marketScope: "per-market", stage: "planned",
+    scope: "Pazar bazında", nextCheck: "OAuth kapsamı, sipariş, iade, ücret ve ödeme verisini izinli örnekle doğrula.",
+  },
+  {
+    id: "walmart-marketplace", provider: "walmart-marketplace", label: "Walmart Marketplace", group: "marketplace", marketScope: "per-market", stage: "planned",
+    scope: "Pazar bazında", nextCheck: "Marketplace API erişimini ve settlement kapsamını pazar başına doğrula.",
+  },
+  {
+    id: "tiktok-shop", provider: "tiktok-shop", label: "TikTok Shop", group: "marketplace", marketScope: "per-market", stage: "planned",
+    scope: "Pazar bazında", nextCheck: "Shop API izinlerini, sipariş, iade, ücret ve payout kapsamını doğrula.",
+  },
+  {
     id: "ikas", provider: "ikas", label: "ikas", group: "storefront", marketScope: "per-market", stage: "planned",
     scope: "Kendi mağazan", nextCheck: "Varyant, sipariş ve iade kimliklerini ödeme kaynağından ayrı doğrula.",
   },
