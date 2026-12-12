@@ -1,5 +1,5 @@
 import { postgresDatabase } from "../server/database";
-import { rollbackIntegrationPersistence } from "../server/integrations/migrations";
+import { rollbackIntegrationSchema } from "../server/integrations/migrations";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required for the guarded integration rollback");
@@ -9,8 +9,8 @@ if (process.env.MERIDIAN_CONFIRM_INTEGRATION_ROLLBACK !== "1") {
 
 const db = await postgresDatabase(connectionString);
 try {
-  await rollbackIntegrationPersistence(db);
-  console.info("Integration persistence migration v12 was rolled back; legacy schema/data were left intact.");
+  await rollbackIntegrationSchema(db);
+  console.info("Integration history protection v13 and persistence v12 were rolled back; legacy schema/data were left intact.");
 } finally {
   await db.close();
 }

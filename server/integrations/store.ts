@@ -8,7 +8,7 @@ import {
   integrationRecordKey, integrationResources, isUniversalInstant, recordKindsByResource, validateUniversalRecord,
   type IntegrationResource, type IntegrationScope, type UniversalRecord,
 } from "../../lib/integrations/model";
-import type { Database, Query } from "../database";
+import type { Database } from "../database";
 
 type DbRow = Record<string, unknown>;
 type ConnectionRow = DbRow & {
@@ -293,8 +293,9 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
         WHERE ${connectionScopeFilter} FOR KEY SHARE`, scopeValues);
       if (connections[0]?.status !== "authorized") throw new Error("Integration connection is not authorized");
 
+      const identity = runIdentityValues(run.scope, run.runId, run.resource);
       const { rows: existing } = await tx.query<DbRow & { status: string; started_at: Date | string }>(`SELECT * FROM meridian.integration_sync_runs
-        WHERE workspace_id = $1 AND run_id = $2 FOR UPDATE`, [run.scope.workspaceId, run.runId]);
+        WHERE ${runScopeFilter} FOR UPDATE`, identity);
       if (existing[0]) {
         if (!matchesStartedRun(existing[0], run)) throw new IntegrationStoreConflictError("Integration run ID has already been used");
         return;
@@ -305,14 +306,14 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (workspace_id, store_id, sales_channel_id, target_id, provider_id, market, external_account_id, resource) DO NOTHING`,
       [...scopeValues, run.resource]);
-      const runValues = [run.scope.workspaceId, run.runId, ...scopeValues.slice(1), run.resource, run.startedAt];
+      const runValues = [...identity, run.startedAt];
       const { rows: inserted } = await tx.query(`INSERT INTO meridian.integration_sync_runs
         (workspace_id, run_id, store_id, sales_channel_id, target_id, provider_id, market, external_account_id, resource, status, started_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'running', $10)
         ON CONFLICT (workspace_id, run_id) DO NOTHING RETURNING run_id`, runValues);
       if (inserted.length) return;
       const { rows: raced } = await tx.query<DbRow & { status: string; started_at: Date | string }>(`SELECT * FROM meridian.integration_sync_runs
-        WHERE workspace_id = $1 AND run_id = $2 FOR UPDATE`, [run.scope.workspaceId, run.runId]);
+        WHERE ${runScopeFilter} FOR UPDATE`, identity);
       if (!raced[0] || !matchesStartedRun(raced[0], run)) throw new IntegrationStoreConflictError("Integration run ID has already been used");
     });
   }
@@ -370,8 +371,8 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
           const keys = batch.map(({ idempotencyKey }) => idempotencyKey);
           const { rows: existingRows } = await tx.query<ExistingRecordRow>(`SELECT id, workspace_id, store_id, sales_channel_id, target_id,
             provider_id, market, external_account_id, resource, kind, external_id, idempotency_key, content_sha256, record_revision
-            FROM meridian.integration_records WHERE workspace_id = $1 AND idempotency_key = ANY($2::text[]) FOR UPDATE`,
-          [page.scope.workspaceId, keys]);
+            FROM meridian.integration_records WHERE ${predicateForScope()} AND resource = $8
+              AND idempotency_key = ANY($9::text[]) FOR UPDATE`, [...scopeValues, page.resource, keys]);
           const existing = new Map(existingRows.map((row) => [row.idempotency_key, row]));
           const newRows: { id: string; item: SyncPageCommit["records"][number] }[] = [];
           const updates: { id: string; revision: number; item: SyncPageCommit["records"][number] }[] = [];
@@ -410,14 +411,15 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
             const updateValues = updates.flatMap(({ id, revision, item }) => [
               id, revision, item.contentSha256, JSON.stringify(item.record), page.runId,
             ]);
+            const scopeStart = updateValues.length + 1;
             const { rows: changed } = await tx.query(`UPDATE meridian.integration_records AS current SET
               record_revision = incoming.record_revision, content_sha256 = incoming.content_sha256, record = incoming.record,
               last_seen_at = now(), updated_at = now(), last_run_id = incoming.run_id
               FROM (VALUES ${valuePlaceholders(updates.length, 5, { 0: "uuid", 1: "integer", 2: "text", 3: "jsonb", 4: "text" })})
                 AS incoming(id, record_revision, content_sha256, record, run_id)
-              WHERE current.workspace_id = $${updateValues.length + 1} AND current.id = incoming.id
-                AND current.record_revision = incoming.record_revision - 1
-              RETURNING current.id`, [...updateValues, page.scope.workspaceId]);
+              WHERE ${predicateForScope(scopeStart, "current")} AND current.resource = $${scopeStart + scopeColumns.length}
+                AND current.id = incoming.id AND current.record_revision = incoming.record_revision - 1
+              RETURNING current.id`, [...updateValues, ...scopeValues, page.resource]);
             if (changed.length !== updates.length) throw new PageConflict();
             for (const { id, revision, item } of updates) batchHistory.push({
               id, revision, change: "updated", hash: item.contentSha256, record: item.record,
@@ -427,8 +429,9 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
           }
 
           if (unchanged.length) {
-            const { rows: seen } = await tx.query(`UPDATE meridian.integration_records SET last_seen_at = now(), last_run_id = $3
-              WHERE workspace_id = $1 AND id = ANY($2::uuid[]) RETURNING id`, [page.scope.workspaceId, unchanged, page.runId]);
+            const { rows: seen } = await tx.query(`UPDATE meridian.integration_records SET last_seen_at = now(), last_run_id = $10
+              WHERE ${predicateForScope()} AND resource = $8 AND id = ANY($9::uuid[]) RETURNING id`,
+            [...scopeValues, page.resource, unchanged, page.runId]);
             if (seen.length !== unchanged.length) throw new PageConflict();
             unchangedCount += unchanged.length;
           }

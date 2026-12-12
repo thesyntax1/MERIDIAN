@@ -7,6 +7,7 @@ import { purchasesMigration } from "./schema-purchases";
 import { cashMigration } from "./schema-cash";
 import { operationsMigration } from "./schema-operations";
 import { integrationPersistenceMigration } from "./schema-integrations";
+import { integrationHistoryProtectionMigration } from "./schema-integration-history";
 
 // Applied in order in a transaction; never change the meaning of an already applied version.
 export const initialMigration = `
@@ -107,5 +108,6 @@ export const migrations = [
   { version: 10, sql: commandMigration },
   { version: 11, sql: accessMigration },
   { version: 12, sql: integrationPersistenceMigration },
+  { version: 13, sql: integrationHistoryProtectionMigration },
 ] as const;
 export const schemaVersion = migrations[migrations.length - 1].version;

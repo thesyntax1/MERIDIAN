@@ -18,14 +18,19 @@ jobs:
           --health-interval=5s --health-timeout=4s --health-retries=12
     env:
       MERIDIAN_TEST_DATABASE_URL: postgresql://meridian:validation-only-password@127.0.0.1:5432/meridian_test
+      MERIDIAN_REQUIRE_NATIVE_PG: 1
       NEXT_TELEMETRY_DISABLED: 1
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Require the configured native PostgreSQL test target
+        run: test "$MERIDIAN_REQUIRE_NATIVE_PG" = "1" && test -n "$MERIDIAN_TEST_DATABASE_URL"
       - run: npm test
       - name: Verify sample pilot controls
         run: |
@@ -73,6 +78,17 @@ jobs:
           npm run cash:sample -- "$cash_dir"
           npm run cash:verify -- "$cash_dir"
       - run: npm run check
+      - name: Build production application
+        run: npm run build
+      - name: Check the complete pushed or pull-request patch for whitespace errors
+        shell: bash
+        run: |
+          base=$(node -e 'const event = require(process.env.GITHUB_EVENT_PATH); process.stdout.write(event.pull_request?.base?.sha ?? event.before ?? "")')
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --check "$base...HEAD"
+          else
+            git diff --check HEAD^ HEAD
+          fi
       - name: Prepare native PostgreSQL tools for the rehearsal
         run: |
           bindir=$(pg_config --bindir 2>/dev/null || true)

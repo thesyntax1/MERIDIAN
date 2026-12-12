@@ -2,15 +2,20 @@ import { isDeepStrictEqual } from "node:util";
 import { accessUuid, type AccountAccessTarget } from "../server/customer-access";
 import { requirePilot } from "./private-pilot-guard";
 
-// Test-only ownership inventory for schema 11. No discovery-based deletes or operator entrypoint.
+// Test-only ownership inventory for schema 13. No discovery-based deletes or operator entrypoint.
+// Integration rows are witnessed but never removed: v13 history is append-only, so a target with
+// integration data must be retained until a separately reviewed lifecycle policy exists.
 // Children precede parents; the workspace/account links cannot be removed while their evidence exists.
 const workspaceTables = [
   "review_meeting_events", "review_meeting_items", "review_meetings", "close_review_events", "close_reviews",
   "decision_trial_events", "decision_trials", "cash_focus", "cash_calendars", "purchase_events", "purchase_orders",
   "stock_plans", "case_events", "command_events", "ledger_events", "ledger_imports", "imports",
 ] as const;
+const integrationTables = [
+  "integration_record_history", "integration_records", "integration_checkpoints", "integration_sync_runs", "integration_connections",
+] as const;
 const removeFrom = [...workspaceTables, "sessions", "customer_invites", "auth_limits", "accounts", "workspaces"] as const;
-const inventoryTables = [...removeFrom, "schema_versions" as const].sort();
+const inventoryTables = [...removeFrom, ...integrationTables, "schema_versions" as const].sort();
 const fixtureEmails = ["alpha@meridian-pilot.invalid", "beta@meridian-pilot.invalid", "suspended@meridian-pilot.invalid"] as const;
 const subjectEmail = fixtureEmails[2];
 const textArray = (values: readonly string[]) => `ARRAY[${values.map((v) => `'${v}'`).join(", ")}]::text[]`;
@@ -24,7 +29,7 @@ const foreignKeys = `SELECT jsonb_agg(jsonb_build_array(s.nspname, a.relname, t.
   FROM pg_constraint c JOIN pg_class a ON a.oid = c.conrelid JOIN pg_namespace s ON s.oid = a.relnamespace
   JOIN pg_class b ON b.oid = c.confrelid JOIN pg_namespace t ON t.oid = b.relnamespace
   WHERE c.contype = 'f' AND (s.nspname = 'meridian' OR t.nspname = 'meridian')`;
-const schema11ForeignKeysSha256 = "aa8ba733cefb00e9544747f159e8c6240e61bc6e5ebeee19e38ed1a556f843b9";
+const schema13ForeignKeysSha256 = "32fac1eaf1206a0f6d19b4d8058dffa4dd84dbdaddb4cba7ad817b45106ef169";
 type LifecycleDatabase = "pilot_before" | "pilot_recovery";
 const guardCatalog = (database: LifecycleDatabase) => `DO $pilot_guard$ BEGIN
   IF current_database() IS DISTINCT FROM '${database}' OR
@@ -32,12 +37,22 @@ const guardCatalog = (database: LifecycleDatabase) => `DO $pilot_guard$ BEGIN
     (SELECT array_agg(c.relname::text ORDER BY c.relname::text COLLATE "C") FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'meridian' AND c.relkind IN ('r','p','f','v','m')) IS DISTINCT FROM ${textArray(inventoryTables)} OR
-    (SELECT array_agg(version ORDER BY version) FROM meridian.schema_versions) IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11] OR
-    ${digest(`(${foreignKeys})`)} IS DISTINCT FROM '${schema11ForeignKeysSha256}' OR
+    (SELECT array_agg(version ORDER BY version) FROM meridian.schema_versions) IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13] OR
+    ${digest(`(${foreignKeys})`)} IS DISTINCT FROM '${schema13ForeignKeysSha256}' OR
     EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'meridian'
       AND (c.relkind IN ('p','f','v','m') OR c.relrowsecurity OR c.relhassubclass OR c.relispartition OR c.relhasrules)) OR
-    EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-      JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'meridian' AND NOT t.tgisinternal)
+    (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'meridian' AND NOT t.tgisinternal) <> 1 OR
+    NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+      WHERE n.nspname = 'meridian' AND c.relname = 'integration_record_history'
+        AND t.tgname = 'meridian_integration_record_history_no_mutation' AND NOT t.tgisinternal
+        AND t.tgtype = 27 AND t.tgenabled = 'O' AND t.tgconstraint = 0 AND t.tgqual IS NULL
+        AND octet_length(t.tgargs) = 0 AND pn.nspname = 'meridian'
+        AND p.proname = 'reject_integration_history_mutation' AND l.lanname = 'plpgsql'
+        AND p.prosrc = E'\\nBEGIN\\n  RAISE EXCEPTION ''Integration record history is append-only'' USING ERRCODE = ''55000'';\\nEND;\\n'
+        AND NOT p.prosecdef AND p.provolatile = 'v' AND p.prorettype = 'trigger'::regtype AND p.pronargs = 0)
   THEN RAISE EXCEPTION 'The disposable lifecycle needs the reviewed catalog and no other database clients'; END IF;
 END $pilot_guard$;`;
 const lock = `LOCK TABLE ${inventoryTables.map((name) => `meridian.${name}`).join(", ")} IN SHARE ROW EXCLUSIVE MODE;`;
@@ -54,9 +69,12 @@ function guardSubject(workspace: string, account: string) {
 }
 
 type Table = typeof inventoryTables[number];
-// The subject has one row per scoped table except the three two-revision histories.
+// The subject has one row per scoped table except the three two-revision histories. Integration
+// rows are intentionally absent; the lifecycle must block rather than purge append-only history.
 const subjectFixtureCounts: Partial<Record<Table, number>> = { schema_versions: 0,
+  integration_connections: 0, integration_sync_runs: 0, integration_checkpoints: 0, integration_records: 0, integration_record_history: 0,
   close_review_events: 2, decision_trial_events: 2, review_meeting_events: 2 };
+const integrationTableSet: ReadonlySet<string> = new Set(integrationTables);
 type InventoryRow = { table_name: Table; selected_rows: number; other_rows: number; selected_proof: string; other_proof: string };
 type RehearsalSql = (label: string, sql: string) => Promise<string>;
 type LifecycleExercise = { kind: "seeded"; fixture: string } | { kind: "archive_replay" };
@@ -117,7 +135,8 @@ export async function rehearseLifecycle(sql: RehearsalSql, scope: AccountAccessT
   const { prelude, snapshot, removalTransaction } = lifecycleQueries(sql, scope, seeded ? "pilot_before" : "pilot_recovery");
   if (seeded) await sql("Seed the reviewed synthetic lifecycle catalog", `${prelude}\n${exercise.fixture}\nCOMMIT;`);
   const before = await snapshot();
-  requirePilot(before.every((row) => seeded ? row.other_rows > 0 && row.selected_rows === (subjectFixtureCounts[row.table_name] ?? 1) :
+  requirePilot(before.every((row) => seeded ?
+    row.selected_rows === (subjectFixtureCounts[row.table_name] ?? 1) && (row.other_rows > 0 || integrationTableSet.has(row.table_name)) :
     row.selected_rows === (subjectArchiveCounts[row.table_name] ?? 0)),
   "The exact subject and table scope must match the reviewed synthetic fixture or archive cut.");
   await sql("Rehearse the synthetic removal with rollback", removalTransaction("ROLLBACK"));
