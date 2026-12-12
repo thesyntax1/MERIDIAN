@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
-  IntegrationAdapterError, type AdapterCredentials, type CredentialProvider, type IntegrationSyncStore, type PlatformAdapter,
-  type SourcePageItem, type SyncPageCommit, type SyncPageCommitResult, type SyncRunStart, type SyncRunSummary,
+  IntegrationAdapterError, type AdapterCredentials, type CredentialProvider, type IntegrationSyncStore, type NewIntegrationConnection,
+  type IntegrationConnectionRecord, type PlatformAdapter, type SourcePageItem, type SyncPageCommit, type SyncPageCommitResult,
+  type SyncRetryUpdate, type SyncRunStart, type SyncRunSummary,
 } from "../lib/integrations/contracts";
 import {
   integrationRecordKey, validateUniversalRecord, type IntegrationResource, type IntegrationScope, type UniversalRecord,
@@ -63,14 +65,33 @@ class FakeAdapter implements PlatformAdapter {
   }
 }
 
-const checkpointKey = (s: IntegrationScope, r: IntegrationResource) => JSON.stringify([s.workspaceId, s.storeId, s.providerId, s.market, s.externalAccountId, r]);
+const checkpointKey = (s: IntegrationScope, r: IntegrationResource) => JSON.stringify([
+  s.workspaceId, s.storeId, s.salesChannelId, s.targetId, s.providerId, s.market, s.externalAccountId, r,
+]);
+const connectionKey = (s: IntegrationScope) => JSON.stringify([
+  s.workspaceId, s.storeId, s.salesChannelId, s.targetId, s.providerId, s.market, s.externalAccountId,
+]);
 class MemoryStore implements IntegrationSyncStore {
+  readonly connections = new Map<string, IntegrationConnectionRecord>();
   readonly checkpoints = new Map<string, { cursor: string | null; watermark: string | null; revision: number }>();
   readonly records = new Map<string, { idempotencyKey: string; contentSha256: string }>();
   readonly starts: SyncRunStart[] = [];
+  readonly retries: SyncRetryUpdate[] = [];
   readonly finishes: SyncRunSummary[] = [];
   rejectUpdates = false;
 
+  async registerPendingConnection(input: NewIntegrationConnection) {
+    const key = connectionKey(input.scope), existing = this.connections.get(key);
+    if (existing) return existing;
+    const connection: IntegrationConnectionRecord = {
+      ...input, grantedScopes: [...input.grantedScopes], id: randomUUID(), status: "pending_authorization",
+      createdAt: observedAt, updatedAt: observedAt, lastSuccessfulSyncAt: null,
+    };
+    this.connections.set(key, connection);
+    return connection;
+  }
+  async getConnection(s: IntegrationScope) { return this.connections.get(connectionKey(s)) ?? null; }
+  async recordRetry(retry: SyncRetryUpdate) { this.retries.push(retry); }
   async startRun(run: SyncRunStart) { this.starts.push(run); }
   async getCheckpoint(s: IntegrationScope, r: IntegrationResource) { return this.checkpoints.get(checkpointKey(s, r)) ?? null; }
   async commitPage(page: SyncPageCommit): Promise<SyncPageCommitResult> {
@@ -177,14 +198,39 @@ test("rate limits retry with bounded Retry-After and expose no provider message"
     if (attempts === 1) throw new IntegrationAdapterError("rate_limited", true, 40);
     return { items: [sourceItem("retry-order")], nextCursor: null, nextWatermark: null };
   };
-  const delays: number[] = [];
-  const { sync } = engine(adapter, new MemoryStore(), new FakeCredentials(), {
+  const delays: number[] = [], store = new MemoryStore();
+  const { sync } = engine(adapter, store, new FakeCredentials(), {
     retry: { maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 50 }, sleep: async (ms: number) => { delays.push(ms); },
   });
   const result = await sync.run({ runId: "run-retry", scope, resource: "orders" });
   assert.equal(result.status, "completed");
   assert.equal(attempts, 2);
   assert.deepEqual(delays, [40]);
+  assert.deepEqual(store.retries, [{
+    runId: "run-retry", scope, resource: "orders", retryCount: 1, code: "rate_limited",
+    retryScheduledAt: "2026-12-12T12:00:00.040Z", retryDelayMs: 40,
+  }]);
+});
+
+test("a retry-state persistence error fails closed before another provider attempt", async () => {
+  const adapter = new FakeAdapter();
+  let attempts = 0, sleeps = 0;
+  adapter.fetch = async () => {
+    attempts++;
+    throw new IntegrationAdapterError("temporary_failure", true, 5);
+  };
+  const store = new MemoryStore();
+  store.recordRetry = async () => { throw new Error("secret database error"); };
+  const { sync } = engine(adapter, store, new FakeCredentials(), {
+    retry: { maxAttempts: 3, baseDelayMs: 5, maxDelayMs: 10 }, sleep: async () => { sleeps++; },
+  });
+  const result = await sync.run({ runId: "run-retry-store-error", scope, resource: "orders" });
+  assert.equal(result.status, "failed");
+  assert.equal(result.failureCode, "store_error");
+  assert.equal(attempts, 1);
+  assert.equal(sleeps, 0);
+  assert.equal(store.finishes[0]?.failureCode, "store_error");
+  assert.doesNotMatch(JSON.stringify(store.finishes), /secret database error/);
 });
 
 test("unsupported resource and market fail before credentials or provider calls", async () => {

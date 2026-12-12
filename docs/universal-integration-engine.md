@@ -1,12 +1,12 @@
 # MERIDIAN · Universal Integration Engine ve Universal Data Model
 
-**Durum:** Sağlayıcıdan bağımsız ilk sözleşme/orkestrasyon dilimi. Bu, üretim sync servisi, credential vault, gerçek adaptör veya canlı platform bağlantısı değildir. Katalogdaki hiçbir hedef `CONNECTED` ya da `FULLY SUPPORTED` sayılmaz.
+**Durum:** Sağlayıcıdan bağımsız engine’in ardından Sprint 2 kalıcı store dilimi eklendi: additive PostgreSQL schema v12 ve transactional `PostgresIntegrationSyncStore`. Credential vault, authorization workflow, sync API/worker ve gerçek adaptör hâlâ yoktur. Katalogdaki hiçbir hedef `CONNECTED` ya da `FULLY SUPPORTED` sayılmaz.
 
 ## 1. Çok platform mimarisine uygunluk
 
 Kod tabanı modüler monolit düzeninde: `lib/` saf iş kuralları ve normalleştiriciler; `server/` oturum, çalışma alanı kapsamlı SQL ve iş servisleri; `app/` Next.js arayüzü/API uçları. Bu mevcut sınır, sağlayıcı kodunu para hesabından ayırmak ve küçük dilimlerle ilerlemek için uygundur. Eski TRY ledger’ı büyük bir refactor’a sokmak gerekmez.
 
-Üretim entegrasyon mimarisi hazır değil: kalıcı sync store/checkpoint, kuyruk, credential vault, adapter HTTP katmanı, webhook receiver ve API route yok. Yeni `AdapterRegistry` açıkça oluşturulur; platform kataloğu connector registry’si değildir. Engine `IntegrationSyncStore` arayüzüne bağımlıdır, fakat şu anda yalnız test fake’i uygulanmıştır.
+Engine arayüzünün yanında Sprint 2’de `PostgresIntegrationSyncStore` ve schema v12 eklendi; store connection metadata, run/retry state, checkpoint CAS, idempotent normalized rows ve record history’yi kalıcılaştırır. Store henüz auth/API/worker akışına bağlanmamıştır. Queue/outbox, credential vault, adapter HTTP katmanı, webhook receiver ve sync route yoktur. `AdapterRegistry` açıkça oluşturulur; platform kataloğu connector registry’si değildir.
 
 **Karar:** Mimari çok platforma *uyarlanabilir*; mevcut uygulama henüz çok platform entegrasyon ürünü *değildir*. Her hedef için ayrı pazar, kaynak türü, izin ve alan kapsamı doğrulanmalıdır.
 
@@ -17,7 +17,7 @@ Kod tabanı modüler monolit düzeninde: `lib/` saf iş kuralları ve normalleş
 - `lib/source-intake/model.ts` workspace/store/target/market/account kapsamı, kaynak satırı ve para birimi taşıyabilir; fakat bu çevrimdışı CSV paketidir, API senkronizasyonu değildir.
 - `lib/source-intake/hepsiburada-tr.ts` sentetik ortak-normalize Hepsiburada verisini sınar; ham Hepsiburada alan eşleyicisi değildir.
 - `lib/ledger/trendyol.ts` dar Trendyol `payment-order` JSON örneğini yerelde okuyup karşılaştırır; kimlik bilgisi kullanmaz ve ağa bağlanmaz.
-- Mevcut workspace/ledger tablolarında entegrasyon hesabı, sync run, provider cursor, source version history veya universal record deposu yoktur. Schema v11 mevcut; bu değişiklik hiçbir DB migration eklemez.
+- Legacy TRY ledger v11 olarak korunur. Additive schema v12; workspace-scoped connection metadata, sync run/retry history, checkpoint ve idempotent universal-record/current+history tablolarını ekler; eski ledger tablolarını değiştirmez. Connection metadata secret içermez.
 
 ## 3. Gerçek adaptör durumu
 
@@ -54,7 +54,7 @@ Yetki, pazar ve veri kapsamı ayrıca doğrulanmadan hiçbir kanal için `CONNEC
 
 **Hâlâ model/ürün kararı gerekenler:**
 
-- Workspace/store/account kayıtları bu sürümde birinci sınıf master-data entity değil, her kayıttaki scope referanslarıdır; ownership ve connection lifecycle şeması yok.
+- Workspace/store/account kayıtları Universal Model’de tam master-data entity değil; v12 connection metadata scope anahtarlarını kaydeder, fakat store/account ownership ve gerçek authorization lifecycle henüz yok. Yalnız `pending_authorization` metadata kaydı üretilir; senkronizasyon için store `authorized` durumunu şart koşar.
 - `financial_transaction` genel türdür; banka ekstresi satırı, payment-provider hareketi, platform defteri ve gerçek banka bakiyesi arasında ayrı bir reconciliation modeli henüz yok. `PAID` bir banka kanıtı sayılmaz.
 - Kur oranı tipi/evidence kaydı eklendi; dönüşüm, raporlama para birimi, çevrim zamanı, hassasiyet, yuvarlama ve kur farkı hesaplama motoru eklenmedi.
 - Para kodu şu an yalnız üç büyük harf biçimiyle doğrulanıyor; desteklenen ISO kod listesi ve minor-unit hassasiyet tablosu Universal Model’e taşınmadı.
@@ -67,15 +67,16 @@ Yetki, pazar ve veri kapsamı ayrıca doğrulanmadan hiçbir kanal için `CONNEC
 ### Gözlenen güçlü kontroller
 
 - API oturumu `server/http.ts` içindeki `authorized` / `scopedWorkspace` üzerinden sunucu tarafında okunur; workspace kimliği body/query’den alınmaz. Route envanterinde ortak ledger session wrapper’ı da bu doğrulamaya bağlanıyor.
-- İş sorgularında `workspace_id` filtresi ve şemada workspace bileşik foreign key/unique kısıtları yaygın. Native PostgreSQL ve PGlite testleri mevcut; auth/parola/session sınırları ayrı testlidir.
+- v12 store sorguları tam `IntegrationScope` ve `workspace_id` ile filtrelenir; connection’a bileşik scope anahtarı, run/checkpoint/record/history’ye workspace-scoped foreign key ve unique constraint’ler bağlanır. Testler PGlite’de çalışır; `MERIDIAN_TEST_DATABASE_URL` tanımlandığında aynı store senaryoları native PostgreSQL’e de bağlanır.
 - Parolalar Scrypt hash; session token yerine digest saklanır; login/signup deneme limitleri ve account suspension kontrolü var. State-changing isteklerde same-origin kontrolü; özel yanıtlarda `private, no-store` ve `nosniff` uygulanıyor.
 - Yeni engine testleri tenant-scope anahtarını, hedef/provider eşleşmesini, retry sınırını, credential/raw payload sızıntısını ve bilinmeyen kayıt alanlarını kontrol ediyor.
 
 ### Üretim öncesi riskler / yapılmamışlar
 
-- Şemada PostgreSQL RLS policy/`ENABLE ROW LEVEL SECURITY` veya ayrı tenant-bound DB role yok; uygulama sorgu filtresine güvenilir. Üretim RBAC/ekip rolleri ve MFA da yok.
+- **RLS uygulanmıyor ve RLS ile tenant izolasyonu doğrulanmadı.** v12 tablolarında `ENABLE ROW LEVEL SECURITY`/policy yok; test `relrowsecurity=false` durumunu teyit eder. Tenant izolasyonu şimdilik uygulama sorgu filtresi, tam scope unique/FK kısıtları ve çalışma alanı testlerine dayanır; ayrı tenant-bound DB role, RBAC/ekip rolleri ve MFA yok.
 - Provider anahtarları/OAuth refresh token için KMS/şifreli credential vault, secret rotasyonu/iptali ve bağlantı audit trail yok; şu anda zaten credential tutan entegrasyon yolu yok.
-- Kalıcı `IntegrationSyncStore`, migration, transactional checkpoint CAS, queue/outbox, worker, DLQ, per-provider concurrency/rate-limit scheduler ve webhook imza/doğrulama/dedup yok. Retry/backoff yalnız engine prototipi.
+- Kalıcı store v12’de eklenmiştir: page rows + cursor CAS tek transaction; stale cursor/revision, identity clash veya persistence hatası tüm sayfa değişikliklerini rollback eder. DB uniqueness ve content hash replay’i idempotent yapar; değişiklikler immutable record history’ye eklenir. Engine, retry öncesi sınıflandırılmış retry sayısı/kodu/zamanını store’a yazar; store hatası varsa provider çağrısını durdurur. Queue/outbox, worker, DLQ, provider scheduler ve webhook imza/doğrulama/dedup hâlâ yok.
+- v12 için down migration yalnız schema version 12’de, exclusive table lock altında ve integration tabloları boşken çalışır; connection/run/record verisi varsa fail-closed. v1–v11 down migration eklenmedi. Production rollback öncesi app/worker durdurma ve backup gerekir; data içeren migration sonrası forward-fix tercih edilir. Açık operator adımı: `MERIDIAN_CONFIRM_INTEGRATION_ROLLBACK=1 npx tsx scripts/rollback-integration-persistence.ts` (script ayrıca `DATABASE_URL` ister).
 - Kimlik doğrulama rate limit’i var; tüm authenticated API’ler için genel quota/abuse/rate-limit katmanı görülmedi.
 - Şema ilk DB bağlantısında uygulama tarafından otomatik geçiriliyor; ayrı migration role/deployment pipeline henüz yok. `.github/workflows/verify.yml` lint/test/type-check ve sentetik rehearsal çalıştırıyor, fakat `npm run build` adımı tanımlı değil.
 - Özel pilot recovery rehearsal sentetik/operasyon provasıdır; production RPO/RTO, sürekli health/alerting, entegrasyon monitoring ve gerçek ortam backup/restore kanıtı değildir.
@@ -89,13 +90,16 @@ Yetki, pazar ve veri kapsamı ayrıca doğrulanmadan hiçbir kanal için `CONNEC
 - `lib/integrations/contracts.ts` — read-only adapter, auth/credential callback, page, checkpoint/CAS store, run history ve güvenli hata sözleşmesi.
 - `lib/integrations/registry.ts` — açık allowlisted adapter registry; katalog kendiliğinden bağlayıcı kaydetmez.
 - `server/integrations/engine.ts` — scope/target/market kontrolü, sayfalama, bounded payload, retry/backoff, validation, conflict ve store commit orchestration.
-- `server/integrations.test.ts` — fake adapter/store ile replay, tenant, eksik/unsupported, raw payload, retry, cursor ve hata testi.
+- `server/integrations.test.ts` — fake adapter/store ile provider-neutral orchestration sınırlarını sınar.
+- `server/schema-integrations.ts` / `server/schema.ts` — additive schema v12 connection, sync run/retry, checkpoint, current normalized records ve immutable record history tabloları.
+- `server/integrations/store.ts` — PostgreSQL transaction/CAS, full-scope authorization checks, unique identity, idempotent upsert ve durable run/retry/history store.
+- `server/integrations/migrations.ts` / `server/integrations-migrations.test.ts` — yalnız boş v12 şemada çalışan down migration guard’ı; populated v11 finansal verisinin korunması, PGlite store senaryoları ve URL varsa native PostgreSQL senaryoları.
 - `lib/platform-targets.ts` / `lib/platform-targets.test.ts` — yeni global hedefler eklendi, mevcut ek hedefler korundu.
 
 ### Sonraki teknik sıralama
 
-1. Gerçek DB migration’ı eklemeden önce store transaction/CAS ve unique scope tasarımını ayrı testli dilimde kur; daha sonra schema migration ve concurrency/restart testlerini ekle.
-2. Vault/credential yaşam döngüsü, RBAC, revoke, audit ve API auth sınırını kalıcı store’dan önce tasarla; RLS ve non-owner testlerini deployment kapısı yap.
+1. Sprint 2 doğrulamasında native PostgreSQL job’ını CI’da çalıştır; yerelde bu session’da native PG URL/tool olmadığı için testlerin PGlite karşılığı yürütülmüştür.
+2. Vault/credential yaşam döngüsü, RBAC, revoke, audit ve API auth sınırını tasarla; gerçek authorization akışını kurmadan store’daki pending metadata’yı `authorized` sayma. RLS ve non-owner DB-role testlerini ayrı deployment kapısı yap.
 3. Sadece yazılı provider izni ve güvenli test ortamı ile salt-okunur Trendyol + Hepsiburada adapter’ları; sonra Amazon + Shopify. Her resource/market için bağımsız kanıt, pagination, incremental reread ve idempotency testleri.
 4. Açık eksik alan/izin coverage’ı, para minor-unit tablosu, FX/reconciliation ve bağımsız banka kanıtını tamamla. WooCommerce ile Trendyol Global/n11/Pazarama/ikas ve eBay/Etsy/Walmart/TikTok sırası gerçek izin/veri kapsamına göre genişler.
 5. Queue/DLQ, provider rate-limit scheduler, webhook imza doğrulama, monitoring/health, backup/restore, prod build ve security CI gates olmadan production sync açma.

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { platformTargets } from "../../lib/platform-targets";
 import type {
-  AdapterCredentials, CredentialProvider, IntegrationSyncStore, SyncRunSummary,
+  AdapterCredentials, CredentialProvider, IntegrationSyncStore, SyncRetryUpdate, SyncRunSummary,
 } from "../../lib/integrations/contracts";
 import { IntegrationAdapterError as SafeAdapterError } from "../../lib/integrations/contracts";
 import { AdapterRegistry } from "../../lib/integrations/registry";
@@ -108,20 +108,34 @@ function isNormalizationResult(value: unknown): value is NormalizationResult {
 
 async function fetchWithRetry<T>(
   work: () => Promise<T>,
-  settings: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; sleep: (ms: number) => Promise<void>; signal?: AbortSignal },
+  settings: {
+    maxAttempts: number;
+    baseDelayMs: number;
+    maxDelayMs: number;
+    sleep: (ms: number) => Promise<void>;
+    onRetry?: (retry: { retryCount: number; code: SyncRetryUpdate["code"]; retryDelayMs: number }) => Promise<void>;
+    signal?: AbortSignal;
+  },
 ): Promise<T> {
+  const retryCodes = ["rate_limited", "temporary_failure", "provider_unavailable"] as const;
   for (let attempt = 1; ; attempt++) {
     if (abortError(settings.signal)) throw new SyncFailure("aborted", "cancelled");
     try { return await work(); }
     catch (error) {
       if (abortError(settings.signal)) throw new SyncFailure("aborted", "cancelled");
-      const retryableCode = error instanceof SafeAdapterError
-        && ["rate_limited", "temporary_failure", "provider_unavailable"].includes(error.code);
-      if (!(error instanceof SafeAdapterError) || !error.retryable || !retryableCode || attempt >= settings.maxAttempts) throw error;
+      if (!(error instanceof SafeAdapterError) || !error.retryable
+        || !(retryCodes as readonly string[]).includes(error.code) || attempt >= settings.maxAttempts) throw error;
       const backoff = settings.baseDelayMs * 2 ** (attempt - 1);
       const requested = error.retryAfterMs;
-      const delay = typeof requested === "number" && Number.isFinite(requested) && requested >= 0 ? requested : backoff;
-      await settings.sleep(Math.max(0, Math.min(settings.maxDelayMs, delay)));
+      const retryDelayMs = typeof requested === "number" && Number.isFinite(requested) && requested >= 0
+        ? Math.max(0, Math.min(settings.maxDelayMs, requested))
+        : Math.max(0, Math.min(settings.maxDelayMs, backoff));
+      await settings.onRetry?.({
+        retryCount: attempt,
+        code: error.code as SyncRetryUpdate["code"],
+        retryDelayMs,
+      });
+      await settings.sleep(retryDelayMs);
     }
   }
 }
@@ -242,7 +256,21 @@ export class IntegrationSyncEngine {
             try {
               page = await fetchWithRetry(
                 () => adapter.fetchPage(pageInput, resolved, request.signal),
-                { maxAttempts: this.maxAttempts, baseDelayMs: this.baseDelayMs, maxDelayMs: this.maxDelayMs, sleep: this.sleep, signal: request.signal },
+                {
+                  maxAttempts: this.maxAttempts, baseDelayMs: this.baseDelayMs, maxDelayMs: this.maxDelayMs,
+                  sleep: this.sleep, signal: request.signal,
+                  onRetry: async ({ retryCount, code, retryDelayMs }) => {
+                    const now = Date.parse(this.now());
+                    if (!Number.isFinite(now)) throw new SyncFailure("store_error", "failed");
+                    const retryScheduledAt = new Date(now + retryDelayMs).toISOString();
+                    try {
+                      await this.store.recordRetry({
+                        runId: request.runId, scope: request.scope, resource: request.resource,
+                        retryCount, code, retryScheduledAt, retryDelayMs,
+                      });
+                    } catch { throw new SyncFailure("store_error", "failed"); }
+                  },
+                },
               );
             } catch (error) {
               if (error instanceof SyncFailure) throw error;

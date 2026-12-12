@@ -63,11 +63,38 @@ export interface CredentialProvider {
  * persist normalized rows plus the new cursor. CAS or record conflicts must leave both rows and cursor unchanged.
  */
 export interface IntegrationSyncStore {
+  registerPendingConnection(input: NewIntegrationConnection): Promise<IntegrationConnectionRecord>;
+  getConnection(scope: IntegrationScope): Promise<IntegrationConnectionRecord | null>;
   getCheckpoint(scope: IntegrationScope, resource: IntegrationResource): Promise<SyncCheckpoint | null>;
   startRun(run: SyncRunStart): Promise<void>;
+  recordRetry(retry: SyncRetryUpdate): Promise<void>;
   commitPage(page: SyncPageCommit): Promise<SyncPageCommitResult>;
   finishRun(summary: SyncRunSummary): Promise<void>;
 }
+
+export type IntegrationConnectionStatus = "pending_authorization" | "authorized" | "reauth_required" | "revoked" | "disabled";
+export type NewIntegrationConnection = {
+  scope: IntegrationScope;
+  authentication: AuthenticationMethod;
+  apiVersion: string | null;
+  grantedScopes: readonly string[];
+};
+export type IntegrationConnectionRecord = NewIntegrationConnection & {
+  id: string;
+  status: IntegrationConnectionStatus;
+  createdAt: string;
+  updatedAt: string;
+  lastSuccessfulSyncAt: string | null;
+};
+export type SyncRetryUpdate = {
+  runId: string;
+  scope: IntegrationScope;
+  resource: IntegrationResource;
+  retryCount: number;
+  code: Extract<AdapterErrorCode, "rate_limited" | "temporary_failure" | "provider_unavailable">;
+  retryScheduledAt: string;
+  retryDelayMs: number;
+};
 
 export type SyncCheckpoint = { cursor: string | null; watermark: string | null; revision: number };
 export type SyncRunStart = {
