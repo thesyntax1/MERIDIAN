@@ -1,25 +1,39 @@
 import type { Database, Query } from "../database";
+import { integrationCredentialsRollbackSql } from "../schema-integration-credentials";
+import { integrationCredentialLifecycleRollbackSql } from "../schema-integration-lifecycle";
 import { integrationHistoryProtectionRollbackSql } from "../schema-integration-history";
 import { integrationPersistenceRollbackSql } from "../schema-integrations";
 
 const integrationMigrationVersion = 12;
 const integrationHistoryProtectionVersion = 13;
+const integrationCredentialsVersion = 14;
+const integrationCredentialLifecycleVersion = 15;
 const migrationLock = 741008193;
-const integrationTables = `
-  meridian.integration_connections,
-  meridian.integration_sync_runs,
-  meridian.integration_checkpoints,
-  meridian.integration_records,
-  meridian.integration_record_history`;
+const integrationTables = [
+  "meridian.integration_connections",
+  "meridian.integration_sync_runs",
+  "meridian.integration_checkpoints",
+  "meridian.integration_records",
+  "meridian.integration_record_history",
+] as const;
+const integrationCredentialTable = "meridian.integration_credentials";
+const integrationCredentialRefreshTable = "meridian.integration_credential_refresh_leases";
 
-async function assertEmptyIntegrationTables(tx: Query) {
-  await tx.query(`LOCK TABLE ${integrationTables} IN ACCESS EXCLUSIVE MODE`);
+async function assertEmptyIntegrationTables(tx: Query, includeCredentials = false, includeCredentialLifecycle = false) {
+  const tables = [
+    ...integrationTables,
+    ...(includeCredentials ? [integrationCredentialTable] : []),
+    ...(includeCredentialLifecycle ? [integrationCredentialRefreshTable] : []),
+  ];
+  await tx.query(`LOCK TABLE ${tables.join(", ")} IN ACCESS EXCLUSIVE MODE`);
   const { rows } = await tx.query<{ populated: boolean }>(`SELECT
     EXISTS (SELECT 1 FROM meridian.integration_connections LIMIT 1)
     OR EXISTS (SELECT 1 FROM meridian.integration_sync_runs LIMIT 1)
     OR EXISTS (SELECT 1 FROM meridian.integration_checkpoints LIMIT 1)
     OR EXISTS (SELECT 1 FROM meridian.integration_records LIMIT 1)
     OR EXISTS (SELECT 1 FROM meridian.integration_record_history LIMIT 1)
+    ${includeCredentials ? "OR EXISTS (SELECT 1 FROM meridian.integration_credentials LIMIT 1)" : ""}
+    ${includeCredentialLifecycle ? "OR EXISTS (SELECT 1 FROM meridian.integration_credential_refresh_leases LIMIT 1)" : ""}
     AS populated`);
   if (rows[0]?.populated !== false) {
     throw new Error("Integration migration contains persistent data; export it and use a forward fix instead of destructive rollback");
@@ -57,6 +71,33 @@ export async function rollbackIntegrationPersistenceInTransaction(tx: Query) {
   await deleteMigrationVersion(tx, integrationMigrationVersion);
 }
 
+/** Roll back v15 fencing and refresh state only while every integration table is empty. */
+export async function rollbackIntegrationCredentialLifecycleInTransaction(tx: Query) {
+  await tx.query("SELECT pg_advisory_xact_lock($1)", [migrationLock]);
+  if (await currentMigrationVersion(tx) !== integrationCredentialLifecycleVersion) {
+    throw new Error("Integration credential lifecycle rollback is only supported from schema version 15");
+  }
+
+  await assertEmptyIntegrationTables(tx, true, true);
+  await tx.exec(integrationCredentialLifecycleRollbackSql);
+  await deleteMigrationVersion(tx, integrationCredentialLifecycleVersion);
+}
+
+/**
+ * Roll back the v14 credential vault only when every integration table, including credentials, is empty.
+ * Existing v12 connections were downgraded to reauth_required because their secrets were never vaulted.
+ */
+export async function rollbackIntegrationCredentialsInTransaction(tx: Query) {
+  await tx.query("SELECT pg_advisory_xact_lock($1)", [migrationLock]);
+  if (await currentMigrationVersion(tx) !== integrationCredentialsVersion) {
+    throw new Error("Integration credential rollback is only supported from schema version 14");
+  }
+
+  await assertEmptyIntegrationTables(tx, true);
+  await tx.exec(integrationCredentialsRollbackSql);
+  await deleteMigrationVersion(tx, integrationCredentialsVersion);
+}
+
 /**
  * Remove the v13 history guard only as part of an empty-schema rollback. The migration adds
  * constraints and a row-mutation trigger without rewriting or deleting pre-existing history.
@@ -72,8 +113,10 @@ export async function rollbackIntegrationHistoryProtectionInTransaction(tx: Quer
   await deleteMigrationVersion(tx, integrationHistoryProtectionVersion);
 }
 
-/** Roll back v13 and v12 atomically, with both guards requiring all integration tables to be empty. */
+/** Roll back v15, v14, v13, and v12 atomically; every step fails closed when integration data exists. */
 export async function rollbackIntegrationSchemaInTransaction(tx: Query) {
+  await rollbackIntegrationCredentialLifecycleInTransaction(tx);
+  await rollbackIntegrationCredentialsInTransaction(tx);
   await rollbackIntegrationHistoryProtectionInTransaction(tx);
   await rollbackIntegrationPersistenceInTransaction(tx);
 }
@@ -84,6 +127,14 @@ export function rollbackIntegrationPersistence(db: Database) {
 
 export function rollbackIntegrationHistoryProtection(db: Database) {
   return db.transaction((tx) => rollbackIntegrationHistoryProtectionInTransaction(tx));
+}
+
+export function rollbackIntegrationCredentials(db: Database) {
+  return db.transaction((tx) => rollbackIntegrationCredentialsInTransaction(tx));
+}
+
+export function rollbackIntegrationCredentialLifecycle(db: Database) {
+  return db.transaction((tx) => rollbackIntegrationCredentialLifecycleInTransaction(tx));
 }
 
 export function rollbackIntegrationSchema(db: Database) {

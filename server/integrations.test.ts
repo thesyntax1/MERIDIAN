@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
-  IntegrationAdapterError, type AdapterCredentials, type CredentialProvider, type IntegrationSyncStore, type NewIntegrationConnection,
+  IntegrationAdapterError, IntegrationSyncFenceError, SafeIntegrationCallbackError, type AdapterCredentials, type CredentialProvider,
+  type IntegrationSyncStore, type NewIntegrationConnection,
   type IntegrationConnectionRecord, type PlatformAdapter, type SourcePageItem, type SyncPageCommit, type SyncPageCommitResult,
   type SyncRetryUpdate, type SyncRunStart, type SyncRunSummary,
 } from "../lib/integrations/contracts";
@@ -53,11 +54,13 @@ class FakeAdapter implements PlatformAdapter {
   readonly extensionFields = [] as const;
   readonly markets = ["TR"] as const;
   readonly requests: { cursor: string | null; watermark: string | null; credential: string | undefined }[] = [];
+  readonly receivedSignals: (AbortSignal | undefined)[] = [];
   fetch: (input: Parameters<PlatformAdapter["fetchPage"]>[0]) => Promise<SourcePage> = async () => ({ items: [], nextCursor: null, nextWatermark: null });
   normalizeRecord: (item: SourcePageItem, inputScope: IntegrationScope) => UniversalRecord = (item, inputScope) => orderRecord(inputScope, item) as UniversalRecord;
 
-  async fetchPage(input: Parameters<PlatformAdapter["fetchPage"]>[0], credentials: AdapterCredentials) {
+  async fetchPage(input: Parameters<PlatformAdapter["fetchPage"]>[0], credentials: AdapterCredentials, signal?: AbortSignal) {
     this.requests.push({ cursor: input.cursor, watermark: input.watermark, credential: credentials.apiKey });
+    this.receivedSignals.push(signal);
     return this.fetch(input);
   }
   normalize(item: SourcePageItem, inputScope: IntegrationScope) {
@@ -78,6 +81,9 @@ class MemoryStore implements IntegrationSyncStore {
   readonly starts: SyncRunStart[] = [];
   readonly retries: SyncRetryUpdate[] = [];
   readonly finishes: SyncRunSummary[] = [];
+  assertCurrentCalls = 0;
+  fenceOnAssertCall: number | null = null;
+  fenceOnCommit = false;
   rejectUpdates = false;
 
   async registerPendingConnection(input: NewIntegrationConnection) {
@@ -93,8 +99,13 @@ class MemoryStore implements IntegrationSyncStore {
   async getConnection(s: IntegrationScope) { return this.connections.get(connectionKey(s)) ?? null; }
   async recordRetry(retry: SyncRetryUpdate) { this.retries.push(retry); }
   async startRun(run: SyncRunStart) { this.starts.push(run); }
+  async assertRunCurrent(_run: SyncRunStart) {
+    this.assertCurrentCalls++;
+    if (this.fenceOnAssertCall === this.assertCurrentCalls) throw new IntegrationSyncFenceError();
+  }
   async getCheckpoint(s: IntegrationScope, r: IntegrationResource) { return this.checkpoints.get(checkpointKey(s, r)) ?? null; }
   async commitPage(page: SyncPageCommit): Promise<SyncPageCommitResult> {
+    if (this.fenceOnCommit) throw new IntegrationSyncFenceError();
     const key = checkpointKey(page.scope, page.resource);
     const current = this.checkpoints.get(key) ?? { cursor: null, watermark: null, revision: 0 };
     if (current.cursor !== page.expectedCursor || current.revision !== page.expectedRevision) return { inserted: 0, unchanged: 0, updated: 0, conflicts: 1 };
@@ -154,6 +165,13 @@ test("catalog targets do not register connectors or produce connected status", a
   assert.equal(store.starts.length, 0);
 });
 
+test("safe callback errors normalize unknown and secret-bearing codes to a fixed classification", async () => {
+  const error = new SafeIntegrationCallbackError("provider-token-must-not-escape");
+  assert.equal(error.code, "provider_error");
+  assert.equal(error.message, "provider_error");
+  assert.equal(error.message.includes("provider-token-must-not-escape"), false);
+});
+
 test("sync traverses pages, scopes checkpoints, and makes identical replays idempotent", async () => {
   const adapter = twoPageAdapter();
   const { sync, store } = engine(adapter);
@@ -175,6 +193,47 @@ test("sync traverses pages, scopes checkpoints, and makes identical replays idem
   assert.equal(store.records.size, 2);
   assert.equal(adapter.requests[2].watermark, "wm-2");
   assert.equal(store.finishes.length, 2);
+});
+
+test("a revocation observed between pages prevents the next provider request", async () => {
+  const adapter = twoPageAdapter(), store = new MemoryStore();
+  store.fenceOnAssertCall = 2;
+  const { sync } = engine(adapter, store);
+  const result = await sync.run({ runId: "run-revoked-between-pages", scope, resource: "orders" });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failureCode, "credential_error");
+  assert.equal(store.assertCurrentCalls, 2);
+  assert.equal(adapter.requests.length, 1);
+  assert.equal(store.records.size, 1, "only the page committed before revocation remains durable");
+  assert.equal(store.checkpoints.get(checkpointKey(scope, "orders"))?.cursor, "page-2");
+});
+
+test("a generation fence raised inside page persistence leaves records and checkpoint unchanged", async () => {
+  const adapter = new FakeAdapter(), store = new MemoryStore();
+  adapter.fetch = async () => ({ items: [sourceItem("revocation-race")], nextCursor: null, nextWatermark: null });
+  store.fenceOnCommit = true;
+  const { sync } = engine(adapter, store);
+  const result = await sync.run({ runId: "run-revocation-commit-race", scope, resource: "orders" });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failureCode, "credential_error");
+  assert.equal(store.records.size, 0);
+  assert.equal(store.checkpoints.size, 0);
+  assert.equal(store.finishes[0]?.status, "blocked");
+});
+
+test("the engine propagates AbortSignal to adapters and cancels persistence when a provider call aborts", async () => {
+  const adapter = new FakeAdapter(), controller = new AbortController(), store = new MemoryStore();
+  adapter.fetch = async () => {
+    controller.abort();
+    return { items: [sourceItem("cancelled-page")], nextCursor: null, nextWatermark: null };
+  };
+  const { sync } = engine(adapter, store);
+  const result = await sync.run({ runId: "run-abort-signal", scope, resource: "orders", signal: controller.signal });
+  assert.equal(adapter.receivedSignals[0], controller.signal);
+  assert.equal(result.status, "cancelled");
+  assert.equal(result.failureCode, "aborted");
+  assert.equal(store.records.size, 0);
+  assert.equal(store.checkpoints.size, 0);
 });
 
 test("credential values and transient raw payloads never enter sync history or summaries", async () => {
@@ -210,6 +269,27 @@ test("rate limits retry with bounded Retry-After and expose no provider message"
     runId: "run-retry", scope, resource: "orders", retryCount: 1, code: "rate_limited",
     retryScheduledAt: "2026-12-12T12:00:00.040Z", retryDelayMs: 40,
   }]);
+});
+
+test("the sync fence is rechecked after retry backoff before every provider request", async () => {
+  const adapter = new FakeAdapter(), store = new MemoryStore();
+  let attempts = 0, sleeps = 0;
+  adapter.fetch = async () => {
+    attempts++;
+    if (attempts === 1) throw new IntegrationAdapterError("temporary_failure", true, 5);
+    return { items: [], nextCursor: null, nextWatermark: null };
+  };
+  store.fenceOnAssertCall = 2;
+  const { sync } = engine(adapter, store, new FakeCredentials(), {
+    retry: { maxAttempts: 3, baseDelayMs: 5, maxDelayMs: 10 }, sleep: async () => { sleeps++; },
+  });
+  const result = await sync.run({ runId: "run-retry-revoked", scope, resource: "orders" });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failureCode, "credential_error");
+  assert.equal(store.assertCurrentCalls, 2);
+  assert.equal(store.retries.length, 1);
+  assert.equal(attempts, 1, "a revoked generation must not issue another provider request");
+  assert.equal(sleeps, 1);
 });
 
 test("a retry-state persistence error fails closed before another provider attempt", async () => {

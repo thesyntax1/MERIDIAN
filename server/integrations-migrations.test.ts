@@ -7,15 +7,28 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Database } from "./database";
 import { embeddedDatabase, postgresDatabase } from "./database";
-import type { CommittedRecord, SyncPageCommit, SyncRunStart, SyncRunSummary } from "../lib/integrations/contracts";
+import {
+  IntegrationSyncFenceError, SafeIntegrationCallbackError, type CommittedRecord, type SyncPageCommit, type SyncRunStart, type SyncRunSummary,
+} from "../lib/integrations/contracts";
 import { integrationRecordKey, type IntegrationScope, type UniversalRecord } from "../lib/integrations/model";
+import {
+  PostgresIntegrationCredentialVault, type ProviderRefreshCapabilities,
+} from "./integrations/credentials";
+import { CredentialVaultError, type IntegrationCredentialKeyProvider } from "./integrations/credential-keyring";
 import { PostgresIntegrationSyncStore } from "./integrations/store";
-import { rollbackIntegrationSchema, rollbackIntegrationSchemaInTransaction } from "./integrations/migrations";
+import { rollbackIntegrationHistoryProtection, rollbackIntegrationSchema, rollbackIntegrationSchemaInTransaction } from "./integrations/migrations";
 import { migrations, schemaVersion } from "./schema";
 
 const versions = (awaitable: { rows: { version: number }[] }) => awaitable.rows.map(({ version }) => version);
+const testCredentialKeys: IntegrationCredentialKeyProvider = {
+  async currentKey() { return { id: "integration-test-v1", material: Buffer.alloc(32, 0x53) }; },
+  async keyById(id) { return id === "integration-test-v1" ? Buffer.alloc(32, 0x53) : null; },
+};
+const testRefreshCapabilities: ProviderRefreshCapabilities = {
+  tokenRotation: "rotating", idempotency: "unsupported", uncertainOutcome: "reauthorize",
+};
 
-test("v11 upgrades through v12/v13 and an empty guarded rollback/re-upgrade preserves the legacy ledger", { timeout: 35_000 }, async () => {
+test("v11 upgrades through v12-v15 and an empty guarded rollback/re-upgrade preserves the legacy ledger", { timeout: 35_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "meridian-integrations-upgrade-"));
   let old: PGlite | undefined;
   let db: Awaited<ReturnType<typeof embeddedDatabase>> | undefined;
@@ -39,29 +52,32 @@ test("v11 upgrades through v12/v13 and an empty guarded rollback/re-upgrade pres
     await old.close(); old = undefined;
 
     db = await embeddedDatabase(dir);
-    assert.equal(schemaVersion, 13);
+    assert.equal(schemaVersion, 15);
     assert.deepEqual(versions(await db.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
-      Array.from({ length: 13 }, (_, index) => index + 1));
+      Array.from({ length: 15 }, (_, index) => index + 1));
     assert.deepEqual((await db.query("SELECT workspace_id, version, digest, row_count FROM meridian.ledger_imports WHERE workspace_id = $1", [workspaceId])).rows,
       [{ workspace_id: workspaceId, version: 1, digest: "a".repeat(64), row_count: 1 }]);
     assert.ok((await db.query("SELECT to_regclass('meridian.integration_connections') AS name")).rows[0].name);
+    assert.ok((await db.query("SELECT to_regclass('meridian.integration_credentials') AS name")).rows[0].name);
 
     await rollbackIntegrationSchema(db);
     assert.deepEqual(versions(await db.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
       Array.from({ length: 11 }, (_, index) => index + 1));
     assert.equal((await db.query("SELECT to_regclass('meridian.integration_connections') AS name")).rows[0].name, null);
+    assert.equal((await db.query("SELECT to_regclass('meridian.integration_credentials') AS name")).rows[0].name, null);
+    assert.equal((await db.query<{ name: string | null }>("SELECT to_regclass('meridian.integration_credential_refresh_leases') AS name")).rows[0].name, null);
     assert.equal((await db.query<{ count: number }>("SELECT count(*)::integer AS count FROM meridian.ledger_imports WHERE workspace_id = $1", [workspaceId])).rows[0].count, 1);
     await db.close(); db = undefined;
 
     db = await embeddedDatabase(dir);
-    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
     assert.equal((await db.query<{ count: number }>("SELECT count(*)::integer AS count FROM meridian.ledger_imports WHERE workspace_id = $1", [workspaceId])).rows[0].count, 1);
   } finally {
     try { await db?.close(); } finally { try { await old?.close(); } finally { await rm(dir, { recursive: true, force: true }); } }
   }
 });
 
-test("v13 preserves existing v12 history while adding scope binding and update/delete protection", { timeout: 35_000 }, async () => {
+test("v13-v15 preserve history, invalidate legacy authorization, and fence historical runs", { timeout: 35_000 }, async () => {
   const db = new PGlite();
   await db.waitReady;
   try {
@@ -115,11 +131,37 @@ test("v13 preserves existing v12 history while adding scope binding and update/d
       (error) => hasDatabaseError(error, "55000"));
     await assert.rejects(db.query("DELETE FROM meridian.integration_record_history"),
       (error) => hasDatabaseError(error, "55000"));
-    await assert.rejects(rollbackIntegrationSchema(db), /contains persistent data/);
+    await assert.rejects(rollbackIntegrationHistoryProtection(db), /contains persistent data/);
     const retained = (await db.query(`SELECT workspace_id::text, record_id::text, record_revision, run_id, store_id, sales_channel_id,
       target_id, provider_id, market, external_account_id, resource, change_kind, content_sha256, record::text AS record,
       observed_at::text, created_at::text FROM meridian.integration_record_history`)).rows;
     assert.deepEqual(retained, after);
+
+    const credentialMigration = migrations.find(({ version }) => version === 14);
+    assert.ok(credentialMigration);
+    await db.transaction(async (tx) => {
+      await tx.exec(credentialMigration.sql);
+      await tx.query("INSERT INTO meridian.schema_versions (version) VALUES (14)");
+    });
+    assert.deepEqual((await db.query<{ status: string; credential_generation: number }>(`SELECT status, credential_generation
+      FROM meridian.integration_connections WHERE id = $1`, [connectionId])).rows[0],
+    { status: "reauth_required", credential_generation: 0 });
+    const historyAfterCredentialMigration = (await db.query(`SELECT workspace_id::text, record_id::text, record_revision, run_id,
+      store_id, sales_channel_id, target_id, provider_id, market, external_account_id, resource, change_kind,
+      content_sha256, record::text AS record, observed_at::text, created_at::text FROM meridian.integration_record_history`)).rows;
+    assert.deepEqual(historyAfterCredentialMigration, after, "v14 must not rewrite existing normalized or history records");
+    assert.equal((await db.query<{ count: number }>(`SELECT count(*)::integer AS count FROM meridian.integration_credentials
+      WHERE workspace_id = $1`, [workspaceId])).rows[0].count, 0);
+    const lifecycleMigration = migrations.find(({ version }) => version === 15);
+    assert.ok(lifecycleMigration);
+    await db.transaction(async (tx) => {
+      await tx.exec(lifecycleMigration.sql);
+      await tx.query("INSERT INTO meridian.schema_versions (version) VALUES (15)");
+    });
+    assert.equal((await db.query<{ credential_generation: number }>(`SELECT credential_generation
+      FROM meridian.integration_sync_runs WHERE run_id = $1`, [runId])).rows[0].credential_generation, 0);
+    assert.ok((await db.query<{ name: string | null }>("SELECT to_regclass('meridian.integration_credential_refresh_leases') AS name")).rows[0]?.name);
+    await assert.rejects(rollbackIntegrationSchema(db), /contains persistent data/);
   } finally { await db.close(); }
 });
 
@@ -213,7 +255,7 @@ async function seedNativeV12History(connectionString: string) {
 }
 
 const nativeUrl = process.env.MERIDIAN_TEST_DATABASE_URL;
-test("native PostgreSQL applies fresh and v11-upgrade migrations and guards empty-only rollback", { skip: !nativeUrl, timeout: 120_000 }, async () => {
+test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards empty-only rollback", { skip: !nativeUrl, timeout: 120_000 }, async () => {
   const fresh = await createIsolatedNativeDatabase(nativeUrl!);
   let upgraded: IsolatedNativeDatabase | undefined;
   let v12HistoryNative: IsolatedNativeDatabase | undefined;
@@ -223,9 +265,13 @@ test("native PostgreSQL applies fresh and v11-upgrade migrations and guards empt
   let populatedScope: IntegrationScope | undefined;
   try {
     freshDb = await postgresDatabase(fresh.connectionString);
+    const pgVersion = (await freshDb.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
+    assert.ok(pgVersion >= 170000 && pgVersion < 180000, `Native lifecycle verification requires PostgreSQL 17, received ${pgVersion}`);
     assert.deepEqual(versions(await freshDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
-      Array.from({ length: 13 }, (_, index) => index + 1));
+      Array.from({ length: 15 }, (_, index) => index + 1));
     assert.ok((await freshDb.query("SELECT to_regclass('meridian.integration_record_history') AS name")).rows[0].name);
+    assert.ok((await freshDb.query("SELECT to_regclass('meridian.integration_credentials') AS name")).rows[0].name);
+    assert.ok((await freshDb.query<{ name: string | null }>("SELECT to_regclass('meridian.integration_credential_refresh_leases') AS name")).rows[0]?.name);
     assert.equal((await freshDb.query<{ count: number }>(`SELECT count(*)::integer AS count FROM pg_trigger
       WHERE tgrelid = 'meridian.integration_record_history'::regclass AND tgname = 'meridian_integration_record_history_no_mutation'
         AND NOT tgisinternal`)).rows[0].count, 1);
@@ -236,17 +282,18 @@ test("native PostgreSQL applies fresh and v11-upgrade migrations and guards empt
         Array.from({ length: 11 }, (_, index) => index + 1));
       throw rollbackProbe;
     }), (error) => error === rollbackProbe);
-    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
 
     await rollbackIntegrationSchema(freshDb);
     assert.deepEqual(versions(await freshDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
       Array.from({ length: 11 }, (_, index) => index + 1));
     assert.equal((await freshDb.query("SELECT to_regclass('meridian.integration_connections') AS name")).rows[0].name, null);
+    assert.equal((await freshDb.query<{ name: string | null }>("SELECT to_regclass('meridian.integration_credential_refresh_leases') AS name")).rows[0].name, null);
     assert.ok((await freshDb.query("SELECT to_regclass('meridian.ledger_imports') AS name")).rows[0].name);
     await freshDb.close(); freshDb = undefined;
 
     freshDb = await postgresDatabase(fresh.connectionString);
-    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
     await freshDb.close(); freshDb = undefined;
 
     upgraded = await createIsolatedNativeDatabase(nativeUrl!);
@@ -277,7 +324,7 @@ test("native PostgreSQL applies fresh and v11-upgrade migrations and guards empt
     upgradedDb = await postgresDatabase(upgraded.connectionString);
     const ledgerBeforeRollback = await readLegacyLedgerSnapshot(upgradedDb, workspaceId);
     assert.deepEqual(versions(await upgradedDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
-      Array.from({ length: 13 }, (_, index) => index + 1));
+      Array.from({ length: 15 }, (_, index) => index + 1));
     assert.deepEqual(ledgerBeforeRollback, {
       imports: [{ workspace_id: workspaceId, version: 1, account_id: accountId, digest: "b".repeat(64), row_count: 1,
         duplicate_count: 0, files: [{ kind: "sales", name: "pg-v11-ledger.csv" }] }],
@@ -293,15 +340,17 @@ test("native PostgreSQL applies fresh and v11-upgrade migrations and guards empt
     await upgradedDb.close(); upgradedDb = undefined;
 
     upgradedDb = await postgresDatabase(upgraded.connectionString);
-    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
     assert.deepEqual(await readLegacyLedgerSnapshot(upgradedDb, workspaceId), ledgerBeforeRollback);
 
     v12HistoryNative = await createIsolatedNativeDatabase(nativeUrl!);
     const v12History = await seedNativeV12History(v12HistoryNative.connectionString);
     v12HistoryDb = await postgresDatabase(v12HistoryNative.connectionString);
-    assert.equal((await v12HistoryDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await v12HistoryDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await v12HistoryDb.query<{ status: string }>("SELECT status FROM meridian.integration_connections WHERE workspace_id = $1", [v12History.workspaceId])).rows[0].status,
+      "reauth_required", "pre-vault authorized rows must not survive as active connections");
     assert.deepEqual(await readHistorySnapshot(v12HistoryDb, v12History.workspaceId), v12History.history,
-      "the v12-to-v13 migration must leave pre-existing history unchanged");
+      "the v12-to-v15 migrations must leave pre-existing history unchanged");
     await assert.rejects(v12HistoryDb.query("UPDATE meridian.integration_record_history SET content_sha256 = $1", ["f".repeat(64)]),
       (error) => hasDatabaseError(error, "55000"));
     await assert.rejects(v12HistoryDb.query("DELETE FROM meridian.integration_record_history"),
@@ -315,7 +364,7 @@ test("native PostgreSQL applies fresh and v11-upgrade migrations and guards empt
     assert.deepEqual(await store.commitPage(page(populatedRun, null, 0, null, [committed(populatedScope, "native-rollback-guard")])),
       { inserted: 1, unchanged: 0, updated: 0, conflicts: 0 });
     await assert.rejects(rollbackIntegrationSchema(upgradedDb), /contains persistent data/);
-    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
     assert.equal((await upgradedDb.query<{ count: number }>("SELECT count(*)::integer AS count FROM meridian.integration_record_history WHERE workspace_id = $1", [populatedScope.workspaceId])).rows[0].count, 1);
     assert.deepEqual(await readLegacyLedgerSnapshot(upgradedDb, workspaceId), ledgerBeforeRollback);
   } finally {
@@ -353,12 +402,14 @@ async function authorizeFixture(db: Database, scope: IntegrationScope) {
   assert.equal(connection.status, "pending_authorization");
   assert.deepEqual(connection.grantedScopes, ["orders:read", "orders:write"]);
   const pendingRun: SyncRunStart = { runId: randomUUID(), scope, resource: "orders", startedAt: testInstant };
-  await assert.rejects(store.startRun(pendingRun), /not authorized/);
+  await assert.rejects(store.startRun(pendingRun), (error) => error instanceof IntegrationSyncFenceError);
   const repeated = await store.registerPendingConnection({
     scope, authentication: "api_key", apiVersion: "test-v1", grantedScopes: ["orders:read", "orders:write"],
   });
   assert.equal(repeated.id, connection.id, "re-registering identical metadata is idempotent");
-  await db.query("UPDATE meridian.integration_connections SET status = 'authorized', updated_at = now() WHERE id = $1", [connection.id]);
+  const vault = new PostgresIntegrationCredentialVault(db, testCredentialKeys);
+  const generation = await vault.authorizationGeneration(scope);
+  await vault.authorize(scope, { api_key: "integration-test-secret" }, generation);
   return { store, connection: await store.getConnection(scope) };
 }
 function orderRecord(scope: IntegrationScope, externalId: string, sourceVersion = "1"): UniversalRecord {
@@ -412,6 +463,9 @@ async function cleanupScope(db: Database, scope: IntegrationScope) {
   // Test-only owner cleanup runs inside an isolated database; ordinary DML remains trigger-protected.
   await db.transaction(async (tx) => {
     await tx.query("DROP TRIGGER meridian_integration_record_history_no_mutation ON meridian.integration_record_history");
+    await tx.query("UPDATE meridian.integration_connections SET status = 'revoked', credential_revision = NULL WHERE workspace_id = $1", [workspaceId]);
+    await tx.query("DELETE FROM meridian.integration_credential_refresh_leases WHERE workspace_id = $1", [workspaceId]);
+    await tx.query("DELETE FROM meridian.integration_credentials WHERE workspace_id = $1", [workspaceId]);
     await tx.query("DELETE FROM meridian.integration_record_history WHERE workspace_id = $1", [workspaceId]);
     await tx.query("DELETE FROM meridian.integration_records WHERE workspace_id = $1", [workspaceId]);
     await tx.query("DELETE FROM meridian.integration_checkpoints WHERE workspace_id = $1", [workspaceId]);
@@ -451,9 +505,9 @@ async function exercisePostgresStore(db: Database) {
       assert.equal(await store.getConnection(mismatchedScope), null);
       assert.equal(await store.getCheckpoint(mismatchedScope, "orders"), null);
       const mismatchedRun = { ...runOne, scope: mismatchedScope };
-      await assert.rejects(store.startRun({ ...mismatchedRun, runId: randomUUID() }), /not authorized/);
+      await assert.rejects(store.startRun({ ...mismatchedRun, runId: randomUUID() }), (error) => error instanceof IntegrationSyncFenceError);
       await assert.rejects(store.recordRetry({ ...retry, scope: mismatchedScope }), /not active in this scope/);
-      await assert.rejects(store.commitPage(page(mismatchedRun, null, 0, null, [])), /not active in this scope/);
+      await assert.rejects(store.commitPage(page(mismatchedRun, null, 0, null, [])), (error) => error instanceof IntegrationSyncFenceError);
       await assert.rejects(store.finishRun(runSummary(mismatchedRun, "failed", "2026-11-18T12:05:00.000Z")), /not active in this scope/);
     }
     await store.recordRetry(retry);
@@ -573,15 +627,15 @@ async function exercisePostgresStore(db: Database) {
     await store.finishRun(runSummary(runCasLose, "blocked", "2026-11-18T14:11:00.000Z", {}, "record_conflict"));
 
     await assert.rejects(rollbackIntegrationSchema(db), /contains persistent data/);
-    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 13);
+    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
 
     const secondScope = await createScope(db, "tenant-b"); scopes.push(secondScope);
     assert.equal(await store.getConnection(secondScope), null);
     assert.equal(await store.getCheckpoint(secondScope, "orders"), null);
     const unopenedBRun = run(secondScope, randomUUID(), "2026-11-18T14:50:00.000Z");
-    await assert.rejects(store.startRun(unopenedBRun), /not authorized/);
+    await assert.rejects(store.startRun(unopenedBRun), (error) => error instanceof IntegrationSyncFenceError);
     await assert.rejects(store.recordRetry({ ...retry, scope: secondScope }), /not active in this scope/);
-    await assert.rejects(store.commitPage(page(unopenedBRun, null, 0, null, [])), /not active in this scope/);
+    await assert.rejects(store.commitPage(page(unopenedBRun, null, 0, null, [])), (error) => error instanceof IntegrationSyncFenceError);
     await assert.rejects(store.finishRun(runSummary(unopenedBRun, "failed", "2026-11-18T14:55:00.000Z")), /not active in this scope/);
     const { connection: secondConnection } = await authorizeFixture(db, secondScope);
     assert.notEqual(secondConnection?.id, connection?.id);
@@ -653,7 +707,8 @@ async function exercisePostgresStore(db: Database) {
     }
     await rollbackStore.finishRun(runSummary(rollbackRun, "failed", "2026-11-18T17:05:00.000Z", {}, "store_error"));
 
-    const integrationTables = ["integration_connections", "integration_sync_runs", "integration_checkpoints", "integration_records", "integration_record_history"].sort();
+    const integrationTables = ["integration_connections", "integration_sync_runs", "integration_checkpoints", "integration_records",
+      "integration_record_history", "integration_credentials", "integration_credential_refresh_leases"].sort();
     const rls = await db.query<{ relname: string; relrowsecurity: boolean }>(`SELECT c.relname, c.relrowsecurity
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'meridian' AND c.relname = ANY($1::text[]) ORDER BY c.relname`, [integrationTables]);
@@ -718,5 +773,219 @@ test("native PostgreSQL enforces integration CAS, atomic rollback, idempotency a
     await exercisePostgresStore(db);
   } finally {
     try { await db?.close(); } finally { await isolated.drop(); }
+  }
+});
+
+test("native PostgreSQL serializes revoke with page commits and fences stale generations", { skip: !nativeUrl, timeout: 90_000 }, async () => {
+  const isolated = await createIsolatedNativeDatabase(nativeUrl!);
+  let db: Database | undefined;
+  let lockClient: import("pg").Client | undefined;
+  let pendingRevoke: Promise<void> | undefined;
+  const scopes: IntegrationScope[] = [];
+  try {
+    db = await postgresDatabase(isolated.connectionString);
+    const pgVersion = (await db.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
+    assert.ok(pgVersion >= 170000 && pgVersion < 180000, `Revocation race verification requires PostgreSQL 17, received ${pgVersion}`);
+
+    const orderedScope = await createScope(db, "pg17-revoke-commit-order"); scopes.push(orderedScope);
+    const { store } = await authorizeFixture(db, orderedScope);
+    const vault = new PostgresIntegrationCredentialVault(db, testCredentialKeys);
+    const { Client } = await import("pg");
+    lockClient = new Client({ connectionString: isolated.connectionString, connectionTimeoutMillis: 5_000, statement_timeout: 12_000 });
+    await lockClient.connect();
+    await lockClient.query("BEGIN");
+    await lockClient.query(`SELECT id FROM meridian.integration_connections WHERE workspace_id = $1 AND store_id = $2
+      AND sales_channel_id = $3 AND target_id = $4 AND provider_id = $5 AND market = $6 AND external_account_id = $7 FOR SHARE`, [
+      orderedScope.workspaceId, orderedScope.storeId, orderedScope.salesChannelId, orderedScope.targetId,
+      orderedScope.providerId, orderedScope.market, orderedScope.externalAccountId,
+    ]);
+    const orderedRun = run(orderedScope, randomUUID(), "2026-11-18T21:00:00.000Z");
+    await store.startRun(orderedRun);
+    await store.assertRunCurrent(orderedRun);
+    assert.equal((await db.query<{ credential_generation: number }>(`SELECT credential_generation FROM meridian.integration_sync_runs
+      WHERE workspace_id = $1 AND run_id = $2`, [orderedScope.workspaceId, orderedRun.runId])).rows[0].credential_generation, 1);
+    assert.deepEqual(await store.commitPage(page(orderedRun, null, 0, "committed-before-revoke", [
+      committed(orderedScope, "ordered-before-revoke"),
+    ])), { inserted: 1, unchanged: 0, updated: 0, conflicts: 0 });
+
+    pendingRevoke = vault.revoke(orderedScope);
+    let waiting = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const result = await lockClient.query<{ waiters: number }>(`SELECT count(*)::integer AS waiters FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'
+          AND query ILIKE '%integration_connections%'`);
+      if (result.rows[0].waiters > 0) { waiting = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(waiting, true, "revoke must wait behind the page transaction's connection-row share lock");
+    await lockClient.query("COMMIT");
+    await pendingRevoke;
+    pendingRevoke = undefined;
+    assert.equal((await store.getConnection(orderedScope))?.status, "revoked");
+    assert.deepEqual(await store.getCheckpoint(orderedScope, "orders"), {
+      cursor: "committed-before-revoke", watermark: null, revision: 1,
+    });
+    await assert.rejects(store.assertRunCurrent(orderedRun), (error) => error instanceof IntegrationSyncFenceError);
+    await assert.rejects(store.commitPage(page(orderedRun, "committed-before-revoke", 1, "must-not-commit", [
+      committed(orderedScope, "stale-after-revoke"),
+    ])), (error) => error instanceof IntegrationSyncFenceError);
+    assert.equal((await db.query<{ count: number }>(`SELECT count(*)::integer AS count FROM meridian.integration_records
+      WHERE workspace_id = $1 AND external_id = 'stale-after-revoke'`, [orderedScope.workspaceId])).rows[0].count, 0);
+
+    const revokeFirstScope = await createScope(db, "pg17-revoke-first"); scopes.push(revokeFirstScope);
+    const { store: revokeFirstStore } = await authorizeFixture(db, revokeFirstScope);
+    const staleRun = run(revokeFirstScope, randomUUID(), "2026-11-18T21:10:00.000Z");
+    await revokeFirstStore.startRun(staleRun);
+    await vault.revoke(revokeFirstScope);
+    await assert.rejects(revokeFirstStore.commitPage(page(staleRun, null, 0, "must-not-advance", [])),
+      (error) => error instanceof IntegrationSyncFenceError);
+    assert.deepEqual(await revokeFirstStore.getCheckpoint(revokeFirstScope, "orders"), { cursor: null, watermark: null, revision: 0 });
+    const generation = await vault.authorizationGeneration(revokeFirstScope);
+    await vault.authorize(revokeFirstScope, { api_key: "pg17-reauthorized" }, generation);
+    await assert.rejects(revokeFirstStore.commitPage(page(staleRun, null, 0, "old-generation", [])),
+      (error) => error instanceof IntegrationSyncFenceError);
+  } finally {
+    try {
+      if (lockClient) await lockClient.query("ROLLBACK").catch(() => undefined);
+      await pendingRevoke?.catch(() => undefined);
+      if (lockClient) await lockClient.end();
+    } finally {
+      try { if (db) for (const scope of scopes.reverse()) await cleanupScope(db, scope); }
+      finally { try { await db?.close(); } finally { await isolated.drop(); } }
+    }
+  }
+});
+
+test("native PostgreSQL refresh leases coordinate workers, fence stale owners and fail closed on expiry or persistence loss", { skip: !nativeUrl, timeout: 120_000 }, async () => {
+  const isolated = await createIsolatedNativeDatabase(nativeUrl!);
+  let db: Database | undefined, secondDb: Database | undefined;
+  const scopes: IntegrationScope[] = [];
+  let persistenceTriggerInstalled = false;
+  try {
+    db = await postgresDatabase(isolated.connectionString);
+    secondDb = await postgresDatabase(isolated.connectionString);
+    const vaultA = new PostgresIntegrationCredentialVault(db, testCredentialKeys);
+    const vaultB = new PostgresIntegrationCredentialVault(secondDb, testCredentialKeys);
+
+    const singleFlightScope = await createScope(db, "pg17-refresh-single-flight"); scopes.push(singleFlightScope);
+    await authorizeFixture(db, singleFlightScope);
+    let callbackCount = 0, announceFirst!: () => void, releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => { announceFirst = resolve; });
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const firstRefresh = vaultA.refreshCredentials(singleFlightScope, testRefreshCapabilities, async (_credentials, attempt) => {
+      callbackCount++;
+      assert.equal(attempt.idempotencyKey, null, "attempt IDs are not advertised to providers without declared support");
+      announceFirst();
+      await firstGate;
+      return { api_key: "pg17-single-flight-rotated" };
+    });
+    await firstStarted;
+    await assert.rejects(vaultB.refreshCredentials(singleFlightScope, testRefreshCapabilities, async () => {
+      callbackCount++;
+      return { api_key: "must-not-run" };
+    }), (error) => error instanceof SafeIntegrationCallbackError && error.code === "credential_refresh_in_progress");
+    assert.equal(callbackCount, 1);
+    releaseFirst();
+    assert.equal(await firstRefresh, 2);
+    assert.deepEqual((await db.query<{ state: string; lease_owner_id: string | null; credential_generation: number }>(`SELECT state,
+      lease_owner_id, credential_generation FROM meridian.integration_credential_refresh_leases WHERE workspace_id = $1`,
+    [singleFlightScope.workspaceId])).rows[0], { state: "succeeded", lease_owner_id: null, credential_generation: 2 });
+
+    const ownershipScope = await createScope(db, "pg17-refresh-owner"); scopes.push(ownershipScope);
+    await authorizeFixture(db, ownershipScope);
+    let announceOwner!: () => void, releaseOwner!: () => void;
+    const ownerStarted = new Promise<void>((resolve) => { announceOwner = resolve; });
+    const ownerGate = new Promise<void>((resolve) => { releaseOwner = resolve; });
+    const ownerRefresh = vaultA.refreshCredentials(ownershipScope, testRefreshCapabilities, async () => {
+      announceOwner();
+      await ownerGate;
+      return { api_key: "stale-owner-result" };
+    });
+    await ownerStarted;
+    const originalLease = (await db.query<{ attempt_id: string; lease_owner_id: string }>(`SELECT attempt_id, lease_owner_id
+      FROM meridian.integration_credential_refresh_leases WHERE workspace_id = $1`, [ownershipScope.workspaceId])).rows[0];
+    await db.query(`UPDATE meridian.integration_credential_refresh_leases SET lease_owner_id = $8
+      WHERE workspace_id = $1 AND store_id = $2 AND sales_channel_id = $3 AND target_id = $4
+        AND provider_id = $5 AND market = $6 AND external_account_id = $7`, [
+      ownershipScope.workspaceId, ownershipScope.storeId, ownershipScope.salesChannelId, ownershipScope.targetId,
+      ownershipScope.providerId, ownershipScope.market, ownershipScope.externalAccountId, randomUUID(),
+    ]);
+    releaseOwner();
+    await assert.rejects(ownerRefresh, (error) => error instanceof CredentialVaultError && error.code === "credential_conflict");
+    const changedLease = (await db.query<{ attempt_id: string; lease_owner_id: string; state: string }>(`SELECT attempt_id, lease_owner_id, state
+      FROM meridian.integration_credential_refresh_leases WHERE workspace_id = $1`, [ownershipScope.workspaceId])).rows[0];
+    assert.equal(changedLease.attempt_id, originalLease.attempt_id);
+    assert.notEqual(changedLease.lease_owner_id, originalLease.lease_owner_id);
+    assert.equal(changedLease.state, "provider_started", "a stale owner cannot persist or release another worker's lease");
+    await db.query(`UPDATE meridian.integration_credential_refresh_leases SET lease_expires_at = now() - interval '1 second'
+      WHERE workspace_id = $1`, [ownershipScope.workspaceId]);
+    await assert.rejects(vaultB.withCredentials(ownershipScope, async () => undefined),
+      (error) => error instanceof SafeIntegrationCallbackError && error.code === "credential_refresh_recovery_required");
+    assert.equal((await new PostgresIntegrationSyncStore(db).getConnection(ownershipScope))?.status, "reauth_required");
+
+    const crashScope = await createScope(db, "pg17-refresh-expired-worker"); scopes.push(crashScope);
+    await authorizeFixture(db, crashScope);
+    let announceCrash!: () => void, releaseCrash!: () => void;
+    const crashStarted = new Promise<void>((resolve) => { announceCrash = resolve; });
+    const crashGate = new Promise<void>((resolve) => { releaseCrash = resolve; });
+    const crashedWorker = vaultA.refreshCredentials(crashScope, testRefreshCapabilities, async () => {
+      announceCrash();
+      await crashGate;
+      return { api_key: "must-not-persist-after-recovery" };
+    });
+    await crashStarted;
+    await db.query(`UPDATE meridian.integration_credential_refresh_leases SET lease_expires_at = now() - interval '1 second'
+      WHERE workspace_id = $1`, [crashScope.workspaceId]);
+    await assert.rejects(vaultB.withCredentials(crashScope, async () => undefined),
+      (error) => error instanceof SafeIntegrationCallbackError && error.code === "credential_refresh_recovery_required");
+    releaseCrash();
+    await assert.rejects(crashedWorker, (error) => error instanceof CredentialVaultError && error.code === "credential_conflict");
+    assert.equal((await new PostgresIntegrationSyncStore(db).getConnection(crashScope))?.status, "reauth_required");
+    assert.equal((await db.query<{ count: number }>(`SELECT count(*)::integer AS count FROM meridian.integration_credentials
+      WHERE workspace_id = $1`, [crashScope.workspaceId])).rows[0].count, 0);
+
+    const persistenceFixtureScope = await createScope(db, "pg17-refresh-persistence-failure"); scopes.push(persistenceFixtureScope);
+    await authorizeFixture(db, persistenceFixtureScope);
+    await db.exec(`CREATE FUNCTION meridian.reject_pg17_refresh_envelope() RETURNS trigger LANGUAGE plpgsql AS $refresh_failure$
+      BEGIN
+        IF NEW.workspace_id = '${persistenceFixtureScope.workspaceId}'::uuid THEN
+          RAISE EXCEPTION 'synthetic refresh persistence failure' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+      END $refresh_failure$;
+      CREATE TRIGGER meridian_pg17_refresh_envelope_failure BEFORE INSERT ON meridian.integration_credentials
+      FOR EACH ROW EXECUTE FUNCTION meridian.reject_pg17_refresh_envelope();`);
+    persistenceTriggerInstalled = true;
+    await assert.rejects(vaultA.refreshCredentials(persistenceFixtureScope, testRefreshCapabilities, async () => ({
+      api_key: "provider-rotated-before-db-failure",
+    })), (error) => error instanceof SafeIntegrationCallbackError
+      && error.code === "credential_refresh_recovery_required" && !error.message.includes("provider-rotated-before-db-failure"));
+    const failedPersistence = (await db.query<{ status: string; credential_generation: number; credential_revision: number | null }>(`SELECT status,
+      credential_generation, credential_revision FROM meridian.integration_connections WHERE workspace_id = $1`,
+    [persistenceFixtureScope.workspaceId])).rows[0];
+    assert.deepEqual(failedPersistence, { status: "reauth_required", credential_generation: 2, credential_revision: null });
+    assert.deepEqual((await db.query<{ state: string; failure_code: string }>(`SELECT state, failure_code
+      FROM meridian.integration_credential_refresh_leases WHERE workspace_id = $1`, [persistenceFixtureScope.workspaceId])).rows[0],
+    { state: "recovery_required", failure_code: "persistence_failed" });
+    assert.equal((await db.query<{ count: number }>(`SELECT count(*)::integer AS count FROM meridian.integration_credentials
+      WHERE workspace_id = $1`, [persistenceFixtureScope.workspaceId])).rows[0].count, 0);
+    await db.exec("DROP TRIGGER meridian_pg17_refresh_envelope_failure ON meridian.integration_credentials;");
+    await db.exec("DROP FUNCTION meridian.reject_pg17_refresh_envelope();");
+    persistenceTriggerInstalled = false;
+    const reauthorizationGeneration = await vaultA.authorizationGeneration(persistenceFixtureScope);
+    await vaultA.authorize(persistenceFixtureScope, { api_key: "pg17-after-persistence-recovery" }, reauthorizationGeneration);
+    assert.equal((await new PostgresIntegrationSyncStore(db).getConnection(persistenceFixtureScope))?.status, "authorized");
+  } finally {
+    try {
+      if (persistenceTriggerInstalled && db) {
+        await db.exec("DROP TRIGGER IF EXISTS meridian_pg17_refresh_envelope_failure ON meridian.integration_credentials;");
+        await db.exec("DROP FUNCTION IF EXISTS meridian.reject_pg17_refresh_envelope();");
+      }
+      if (db) for (const scope of scopes.reverse()) await cleanupScope(db, scope);
+    } finally {
+      try { await secondDb?.close(); } finally {
+        try { await db?.close(); } finally { await isolated.drop(); }
+      }
+    }
   }
 });

@@ -5,8 +5,34 @@ export type AuthenticationMethod = typeof authenticationMethods[number];
 export type AdapterCredentials = Readonly<Record<string, string>>;
 export type AdapterErrorCode = "rate_limited" | "temporary_failure" | "authentication_failed" | "permission_denied" | "invalid_response" | "provider_unavailable" | "credential_expired";
 
+export const safeIntegrationCallbackCodes = [
+  "rate_limited", "temporary_failure", "authentication_failed", "permission_denied", "invalid_response", "provider_unavailable", "credential_expired",
+  "invalid_scope", "invalid_page_size", "invalid_time_range", "adapter_not_registered", "unsupported_resource", "unsupported_market",
+  "credential_error", "store_error", "provider_error", "invalid_page", "normalization_blocked", "invalid_normalized_record",
+  "duplicate_source_conflict", "record_conflict", "cursor_cycle", "page_limit", "aborted",
+  "credential_refresh_in_progress", "credential_refresh_recovery_required",
+] as const;
+export type SafeIntegrationCallbackCode = typeof safeIntegrationCallbackCodes[number];
+const safeIntegrationCallbackCodeSet: ReadonlySet<string> = new Set(safeIntegrationCallbackCodes);
+
+/** Safe callback errors can carry only a fixed classification, never provider text or credentials. */
+export class SafeIntegrationCallbackError extends Error {
+  readonly code: SafeIntegrationCallbackCode;
+  constructor(code: string) {
+    const safeCode = safeIntegrationCallbackCodeSet.has(code) ? code as SafeIntegrationCallbackCode : "provider_error";
+    super(safeCode);
+    this.code = safeCode;
+    this.name = "SafeIntegrationCallbackError";
+  }
+}
+
+/** Raised when a persisted sync generation is no longer authorized to read or commit. */
+export class IntegrationSyncFenceError extends Error {
+  constructor() { super("credential_error"); this.name = "IntegrationSyncFenceError"; }
+}
+
 /** Safe provider error classification; never attach raw response bodies, URLs, or credential values. */
-export class IntegrationAdapterError extends Error {
+export class IntegrationAdapterError extends SafeIntegrationCallbackError {
   constructor(readonly code: AdapterErrorCode, readonly retryable = false, readonly retryAfterMs: number | null = null) {
     super(code);
     this.name = "IntegrationAdapterError";
@@ -55,7 +81,7 @@ export interface PlatformAdapter {
 
 /** Implementations must load a tenant/account-scoped secret from a managed vault and never return it to UI/logs. */
 export interface CredentialProvider {
-  withCredentials<T>(scope: IntegrationScope, use: (credentials: AdapterCredentials) => Promise<T>): Promise<T>;
+  withCredentials<T>(scope: IntegrationScope, callback: (credentials: AdapterCredentials) => Promise<T>): Promise<T>;
 }
 
 /**
@@ -66,7 +92,10 @@ export interface IntegrationSyncStore {
   registerPendingConnection(input: NewIntegrationConnection): Promise<IntegrationConnectionRecord>;
   getConnection(scope: IntegrationScope): Promise<IntegrationConnectionRecord | null>;
   getCheckpoint(scope: IntegrationScope, resource: IntegrationResource): Promise<SyncCheckpoint | null>;
+  /** Capture and persist the connection generation used by this run. */
   startRun(run: SyncRunStart): Promise<void>;
+  /** Check the persisted run generation before issuing each new provider request. */
+  assertRunCurrent(run: SyncRunStart): Promise<void>;
   recordRetry(retry: SyncRetryUpdate): Promise<void>;
   commitPage(page: SyncPageCommit): Promise<SyncPageCommitResult>;
   finishRun(summary: SyncRunSummary): Promise<void>;

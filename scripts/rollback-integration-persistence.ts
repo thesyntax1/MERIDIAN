@@ -10,7 +10,7 @@ if (process.env.MERIDIAN_CONFIRM_INTEGRATION_ROLLBACK !== "1") {
 const db = await postgresDatabase(connectionString);
 try {
   await rollbackIntegrationSchema(db);
-  console.info("Integration history protection v13 and persistence v12 were rolled back; legacy schema/data were left intact.");
+  console.info("Integration credential lifecycle v15, credential vault v14, history protection v13, and persistence v12 were rolled back; legacy schema/data were left intact.");
 } finally {
   await db.close();
 }

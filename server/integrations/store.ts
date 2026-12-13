@@ -3,7 +3,7 @@ import type {
   IntegrationConnectionRecord, IntegrationSyncStore, NewIntegrationConnection, SyncCheckpoint, SyncPageCommit,
   SyncPageCommitResult, SyncRetryUpdate, SyncRunStart, SyncRunSummary,
 } from "../../lib/integrations/contracts";
-import { authenticationMethods } from "../../lib/integrations/contracts";
+import { authenticationMethods, IntegrationSyncFenceError } from "../../lib/integrations/contracts";
 import {
   integrationRecordKey, integrationResources, isUniversalInstant, recordKindsByResource, validateUniversalRecord,
   type IntegrationResource, type IntegrationScope, type UniversalRecord,
@@ -70,6 +70,8 @@ const retryCodes = ["rate_limited", "temporary_failure", "provider_unavailable"]
 const runStatusValues = ["completed", "blocked", "failed", "cancelled"] as const;
 const runScopeFilter = `workspace_id = $1 AND run_id = $2 AND store_id = $3 AND sales_channel_id = $4
   AND target_id = $5 AND provider_id = $6 AND market = $7 AND external_account_id = $8 AND resource = $9`;
+const qualifiedRunScopeFilter = `r.workspace_id = $1 AND r.run_id = $2 AND r.store_id = $3 AND r.sales_channel_id = $4
+  AND r.target_id = $5 AND r.provider_id = $6 AND r.market = $7 AND r.external_account_id = $8 AND r.resource = $9`;
 const connectionScopeFilter = `workspace_id = $1 AND store_id = $2 AND sales_channel_id = $3 AND target_id = $4
   AND provider_id = $5 AND market = $6 AND external_account_id = $7`;
 
@@ -289,15 +291,25 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
     }
     await this.db.transaction(async (tx) => {
       const scopeValues = valuesForScope(run.scope);
-      const { rows: connections } = await tx.query<DbRow & { status: string }>(`SELECT status FROM meridian.integration_connections
-        WHERE ${connectionScopeFilter} FOR KEY SHARE`, scopeValues);
-      if (connections[0]?.status !== "authorized") throw new Error("Integration connection is not authorized");
+      const { rows: connections } = await tx.query<DbRow & { status: string; credential_generation: number; refresh_state: string | null }>(`SELECT c.status, c.credential_generation,
+          f.state AS refresh_state FROM meridian.integration_connections c
+        LEFT JOIN meridian.integration_credential_refresh_leases f
+          ON f.workspace_id = c.workspace_id AND f.store_id = c.store_id AND f.sales_channel_id = c.sales_channel_id
+          AND f.target_id = c.target_id AND f.provider_id = c.provider_id AND f.market = c.market
+          AND f.external_account_id = c.external_account_id
+        WHERE ${scopeColumns.map((column, index) => `c.${column} = $${index + 1}`).join(" AND ")} FOR SHARE OF c`, scopeValues);
+      const connection = connections[0];
+      if (!connection || connection.status !== "authorized" || !Number.isSafeInteger(connection.credential_generation)
+        || ["leased", "provider_started", "recovery_required"].includes(connection.refresh_state ?? "")) {
+        throw new IntegrationSyncFenceError();
+      }
 
       const identity = runIdentityValues(run.scope, run.runId, run.resource);
-      const { rows: existing } = await tx.query<DbRow & { status: string; started_at: Date | string }>(`SELECT * FROM meridian.integration_sync_runs
-        WHERE ${runScopeFilter} FOR UPDATE`, identity);
+      const { rows: existing } = await tx.query<DbRow & { status: string; started_at: Date | string; credential_generation: number }>(`SELECT status, started_at, credential_generation
+        FROM meridian.integration_sync_runs WHERE ${runScopeFilter} FOR UPDATE`, identity);
       if (existing[0]) {
         if (!matchesStartedRun(existing[0], run)) throw new IntegrationStoreConflictError("Integration run ID has already been used");
+        if (existing[0].credential_generation !== connection.credential_generation) throw new IntegrationSyncFenceError();
         return;
       }
 
@@ -306,16 +318,48 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (workspace_id, store_id, sales_channel_id, target_id, provider_id, market, external_account_id, resource) DO NOTHING`,
       [...scopeValues, run.resource]);
-      const runValues = [...identity, run.startedAt];
+      const runValues = [...identity, run.startedAt, connection.credential_generation];
       const { rows: inserted } = await tx.query(`INSERT INTO meridian.integration_sync_runs
-        (workspace_id, run_id, store_id, sales_channel_id, target_id, provider_id, market, external_account_id, resource, status, started_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'running', $10)
+        (workspace_id, run_id, store_id, sales_channel_id, target_id, provider_id, market, external_account_id,
+         resource, status, started_at, credential_generation)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'running', $10, $11)
         ON CONFLICT (workspace_id, run_id) DO NOTHING RETURNING run_id`, runValues);
       if (inserted.length) return;
-      const { rows: raced } = await tx.query<DbRow & { status: string; started_at: Date | string }>(`SELECT * FROM meridian.integration_sync_runs
-        WHERE ${runScopeFilter} FOR UPDATE`, identity);
+      const { rows: raced } = await tx.query<DbRow & { status: string; started_at: Date | string; credential_generation: number }>(`SELECT status, started_at, credential_generation
+        FROM meridian.integration_sync_runs WHERE ${runScopeFilter} FOR UPDATE`, identity);
       if (!raced[0] || !matchesStartedRun(raced[0], run)) throw new IntegrationStoreConflictError("Integration run ID has already been used");
+      if (raced[0].credential_generation !== connection.credential_generation) throw new IntegrationSyncFenceError();
     });
+  }
+
+  async assertRunCurrent(run: SyncRunStart): Promise<void> {
+    if (!hasExactKeys(run, ["runId", "scope", "resource", "startedAt"]) || !validRunId(run.runId)
+      || !validScope(run.scope) || !validResource(run.resource) || !validInstant(run.startedAt)) {
+      throw new IntegrationSyncFenceError();
+    }
+    const values = runIdentityValues(run.scope, run.runId, run.resource);
+    const { rows } = await this.db.query<DbRow & {
+      status: string; run_status: string; run_started_at: Date | string; run_generation: number;
+      connection_generation: number; refresh_state: string | null;
+    }>(`SELECT c.status, c.credential_generation AS connection_generation, r.status AS run_status,
+        r.started_at AS run_started_at, r.credential_generation AS run_generation, f.state AS refresh_state
+      FROM meridian.integration_sync_runs r
+      JOIN meridian.integration_connections c
+        ON c.workspace_id = r.workspace_id AND c.store_id = r.store_id AND c.sales_channel_id = r.sales_channel_id
+        AND c.target_id = r.target_id AND c.provider_id = r.provider_id AND c.market = r.market
+        AND c.external_account_id = r.external_account_id
+      LEFT JOIN meridian.integration_credential_refresh_leases f
+        ON f.workspace_id = c.workspace_id AND f.store_id = c.store_id AND f.sales_channel_id = c.sales_channel_id
+        AND f.target_id = c.target_id AND f.provider_id = c.provider_id AND f.market = c.market
+        AND f.external_account_id = c.external_account_id
+      WHERE ${qualifiedRunScopeFilter}`, values);
+    const row = rows[0];
+    if (!row || row.status !== "authorized" || row.run_status !== "running"
+      || timestamp(row.run_started_at) !== new Date(run.startedAt).toISOString()
+      || row.run_generation !== row.connection_generation
+      || ["leased", "provider_started", "recovery_required"].includes(row.refresh_state ?? "")) {
+      throw new IntegrationSyncFenceError();
+    }
   }
 
   async recordRetry(retry: SyncRetryUpdate): Promise<void> {
@@ -349,12 +393,28 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
     const conflict = (): SyncPageCommitResult => ({ inserted: 0, unchanged: 0, updated: 0, conflicts: 1 });
     try {
       return await this.db.transaction(async (tx) => {
-        const runValues = runIdentityValues(page.scope, page.runId, page.resource);
-        const { rows: runs } = await tx.query(`SELECT run_id FROM meridian.integration_sync_runs
-          WHERE ${runScopeFilter} AND status = 'running' FOR UPDATE`, runValues);
-        if (!runs.length) throw new Error("Integration run is not active in this scope");
-
         const scopeValues = valuesForScope(page.scope);
+        const { rows: connections } = await tx.query<DbRow & {
+          status: string; credential_generation: number; refresh_state: string | null;
+        }>(`SELECT c.status, c.credential_generation, f.state AS refresh_state
+          FROM meridian.integration_connections c
+          LEFT JOIN meridian.integration_credential_refresh_leases f
+            ON f.workspace_id = c.workspace_id AND f.store_id = c.store_id AND f.sales_channel_id = c.sales_channel_id
+            AND f.target_id = c.target_id AND f.provider_id = c.provider_id AND f.market = c.market
+            AND f.external_account_id = c.external_account_id
+          WHERE ${scopeColumns.map((column, index) => `c.${column} = $${index + 1}`).join(" AND ")} FOR SHARE OF c`, scopeValues);
+        const connection = connections[0];
+        if (!connection || connection.status !== "authorized" || !Number.isSafeInteger(connection.credential_generation)
+          || ["leased", "provider_started", "recovery_required"].includes(connection.refresh_state ?? "")) {
+          throw new IntegrationSyncFenceError();
+        }
+
+        const runValues = runIdentityValues(page.scope, page.runId, page.resource);
+        const { rows: runs } = await tx.query<DbRow & { credential_generation: number }>(`SELECT credential_generation
+          FROM meridian.integration_sync_runs WHERE ${runScopeFilter} AND status = 'running' FOR UPDATE`, runValues);
+        if (!runs.length) throw new Error("Integration run is not active in this scope");
+        if (runs[0].credential_generation !== connection.credential_generation) throw new IntegrationSyncFenceError();
+
         const { rows: checkpoint } = await tx.query(`UPDATE meridian.integration_checkpoints SET cursor = $11, watermark = $12,
           revision = revision + 1, updated_at = now()
           WHERE ${predicateForScope()} AND resource = $8 AND revision = $9 AND cursor IS NOT DISTINCT FROM $10
@@ -458,6 +518,10 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
   async finishRun(summary: SyncRunSummary): Promise<void> {
     if (!validSummary(summary)) throw new Error("Invalid integration run summary");
     await this.db.transaction(async (tx) => {
+      const connectionValues = valuesForScope(summary.scope);
+      const { rows: lockedConnections } = await tx.query(`SELECT id FROM meridian.integration_connections
+        WHERE ${connectionScopeFilter} FOR UPDATE`, connectionValues);
+      if (!lockedConnections.length) throw new Error("Integration run is not active in this scope");
       const values = runIdentityValues(summary.scope, summary.runId, summary.resource);
       const { rows } = await tx.query<RunRow>(`SELECT status, started_at, finished_at, pages_read, source_records, normalized_records,
         inserted_records, unchanged_records, updated_records, warning_count, failure_code, retry_count, last_retry_code,

@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { platformTargets } from "../../lib/platform-targets";
 import type {
-  AdapterCredentials, CredentialProvider, IntegrationSyncStore, SyncRetryUpdate, SyncRunSummary,
+  AdapterCredentials, CredentialProvider, IntegrationSyncStore, SyncRetryUpdate, SyncRunStart, SyncRunSummary,
 } from "../../lib/integrations/contracts";
-import { IntegrationAdapterError as SafeAdapterError } from "../../lib/integrations/contracts";
+import { IntegrationAdapterError as SafeAdapterError, IntegrationSyncFenceError, SafeIntegrationCallbackError } from "../../lib/integrations/contracts";
 import { AdapterRegistry } from "../../lib/integrations/registry";
 import {
   integrationRecordKey, integrationResources, isUniversalDate, isUniversalInstant, recordKindsByResource, validateUniversalRecord,
@@ -36,7 +36,7 @@ type FailureCode = "invalid_scope" | "invalid_page_size" | "invalid_time_range" 
   | "credential_error" | "store_error" | "provider_error" | "invalid_page" | "normalization_blocked"
   | "invalid_normalized_record" | "duplicate_source_conflict" | "record_conflict" | "cursor_cycle" | "page_limit" | "aborted";
 type RunFailure = { code: FailureCode; status: "blocked" | "failed" | "cancelled" };
-class SyncFailure extends Error implements RunFailure {
+class SyncFailure extends SafeIntegrationCallbackError implements RunFailure {
   constructor(readonly code: FailureCode, readonly status: RunFailure["status"]) { super(code); this.name = "SyncFailure"; }
 }
 
@@ -113,12 +113,15 @@ async function fetchWithRetry<T>(
     baseDelayMs: number;
     maxDelayMs: number;
     sleep: (ms: number) => Promise<void>;
+    beforeAttempt?: () => Promise<void>;
     onRetry?: (retry: { retryCount: number; code: SyncRetryUpdate["code"]; retryDelayMs: number }) => Promise<void>;
     signal?: AbortSignal;
   },
 ): Promise<T> {
   const retryCodes = ["rate_limited", "temporary_failure", "provider_unavailable"] as const;
   for (let attempt = 1; ; attempt++) {
+    if (abortError(settings.signal)) throw new SyncFailure("aborted", "cancelled");
+    await settings.beforeAttempt?.();
     if (abortError(settings.signal)) throw new SyncFailure("aborted", "cancelled");
     try { return await work(); }
     catch (error) {
@@ -227,9 +230,13 @@ export class IntegrationSyncEngine {
       return this.finishWithoutStore(summary);
     }
 
+    const run: SyncRunStart = { runId: request.runId, scope: request.scope, resource: request.resource, startedAt };
     try {
-      try { await this.store.startRun({ runId: request.runId, scope: request.scope, resource: request.resource, startedAt }); }
-      catch { throw new SyncFailure("store_error", "failed"); }
+      try { await this.store.startRun(run); }
+      catch (error) {
+        if (error instanceof IntegrationSyncFenceError) throw new SyncFailure("credential_error", "blocked");
+        throw new SyncFailure("store_error", "failed");
+      }
       started = true;
       let checkpoint;
       try { checkpoint = await this.store.getCheckpoint(request.scope, request.resource); }
@@ -259,6 +266,13 @@ export class IntegrationSyncEngine {
                 {
                   maxAttempts: this.maxAttempts, baseDelayMs: this.baseDelayMs, maxDelayMs: this.maxDelayMs,
                   sleep: this.sleep, signal: request.signal,
+                  beforeAttempt: async () => {
+                    try { await this.store.assertRunCurrent(run); }
+                    catch (error) {
+                      if (error instanceof IntegrationSyncFenceError) throw new SyncFailure("credential_error", "blocked");
+                      throw new SyncFailure("store_error", "failed");
+                    }
+                  },
                   onRetry: async ({ retryCount, code, retryDelayMs }) => {
                     const now = Date.parse(this.now());
                     if (!Number.isFinite(now)) throw new SyncFailure("store_error", "failed");
@@ -336,11 +350,16 @@ export class IntegrationSyncEngine {
             }
             let committed;
             try {
+              if (abortError(request.signal)) throw new SyncFailure("aborted", "cancelled");
               committed = await this.store.commitPage({
                 runId: request.runId, scope: request.scope, resource: request.resource, expectedCursor: cursor, expectedRevision: revision,
                 nextCursor: page.nextCursor, nextWatermark: page.nextWatermark ?? watermark, records: [...pending.values()],
               });
-            } catch { throw new SyncFailure("store_error", "failed"); }
+            } catch (error) {
+              if (error instanceof SyncFailure) throw error;
+              if (error instanceof IntegrationSyncFenceError) throw new SyncFailure("credential_error", "blocked");
+              throw new SyncFailure("store_error", "failed");
+            }
             if (!committed || typeof committed !== "object" || !Number.isInteger(committed.conflicts) || committed.conflicts < 0) {
               throw new SyncFailure("store_error", "failed");
             }
@@ -377,6 +396,9 @@ export class IntegrationSyncEngine {
       } else if (error instanceof SafeAdapterError) {
         summary.status = error.code === "authentication_failed" || error.code === "permission_denied" || error.code === "credential_expired" ? "blocked" : "failed";
         summary.failureCode = "provider_error";
+      } else if (error instanceof SafeIntegrationCallbackError) {
+        summary.status = error instanceof SafeAdapterError ? "failed" : "blocked";
+        summary.failureCode = error instanceof SafeAdapterError ? "provider_error" : "credential_error";
       } else {
         summary.status = "failed";
         summary.failureCode = "provider_error";

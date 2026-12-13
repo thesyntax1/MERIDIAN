@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import { accessUuid, type AccountAccessTarget } from "../server/customer-access";
 import { requirePilot } from "./private-pilot-guard";
 
-// Test-only ownership inventory for schema 13. No discovery-based deletes or operator entrypoint.
-// Integration rows are witnessed but never removed: v13 history is append-only, so a target with
-// integration data must be retained until a separately reviewed lifecycle policy exists.
+// Test-only ownership inventory for schema 15. No discovery-based deletes or operator entrypoint.
+// Integration rows are witnessed but never removed: history is append-only, credentials are
+// revoked through the vault, and v15 generation/refresh state is not workspace-purgeable.
 // Children precede parents; the workspace/account links cannot be removed while their evidence exists.
 const workspaceTables = [
   "review_meeting_events", "review_meeting_items", "review_meetings", "close_review_events", "close_reviews",
@@ -13,6 +13,7 @@ const workspaceTables = [
 ] as const;
 const integrationTables = [
   "integration_record_history", "integration_records", "integration_checkpoints", "integration_sync_runs", "integration_connections",
+  "integration_credentials", "integration_credential_refresh_leases",
 ] as const;
 const removeFrom = [...workspaceTables, "sessions", "customer_invites", "auth_limits", "accounts", "workspaces"] as const;
 const inventoryTables = [...removeFrom, ...integrationTables, "schema_versions" as const].sort();
@@ -29,7 +30,7 @@ const foreignKeys = `SELECT jsonb_agg(jsonb_build_array(s.nspname, a.relname, t.
   FROM pg_constraint c JOIN pg_class a ON a.oid = c.conrelid JOIN pg_namespace s ON s.oid = a.relnamespace
   JOIN pg_class b ON b.oid = c.confrelid JOIN pg_namespace t ON t.oid = b.relnamespace
   WHERE c.contype = 'f' AND (s.nspname = 'meridian' OR t.nspname = 'meridian')`;
-const schema13ForeignKeysSha256 = "32fac1eaf1206a0f6d19b4d8058dffa4dd84dbdaddb4cba7ad817b45106ef169";
+const schema15ForeignKeysSha256 = "1bf5008648945cde400904f823b4bf21331b3236825189f809dee1d9bc95dede";
 type LifecycleDatabase = "pilot_before" | "pilot_recovery";
 const guardCatalog = (database: LifecycleDatabase) => `DO $pilot_guard$ BEGIN
   IF current_database() IS DISTINCT FROM '${database}' OR
@@ -37,8 +38,8 @@ const guardCatalog = (database: LifecycleDatabase) => `DO $pilot_guard$ BEGIN
     (SELECT array_agg(c.relname::text ORDER BY c.relname::text COLLATE "C") FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'meridian' AND c.relkind IN ('r','p','f','v','m')) IS DISTINCT FROM ${textArray(inventoryTables)} OR
-    (SELECT array_agg(version ORDER BY version) FROM meridian.schema_versions) IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13] OR
-    ${digest(`(${foreignKeys})`)} IS DISTINCT FROM '${schema13ForeignKeysSha256}' OR
+    (SELECT array_agg(version ORDER BY version) FROM meridian.schema_versions) IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] OR
+    ${digest(`(${foreignKeys})`)} IS DISTINCT FROM '${schema15ForeignKeysSha256}' OR
     EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'meridian'
       AND (c.relkind IN ('p','f','v','m') OR c.relrowsecurity OR c.relhassubclass OR c.relispartition OR c.relhasrules)) OR
     (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
@@ -73,6 +74,7 @@ type Table = typeof inventoryTables[number];
 // rows are intentionally absent; the lifecycle must block rather than purge append-only history.
 const subjectFixtureCounts: Partial<Record<Table, number>> = { schema_versions: 0,
   integration_connections: 0, integration_sync_runs: 0, integration_checkpoints: 0, integration_records: 0, integration_record_history: 0,
+  integration_credentials: 0, integration_credential_refresh_leases: 0,
   close_review_events: 2, decision_trial_events: 2, review_meeting_events: 2 };
 const integrationTableSet: ReadonlySet<string> = new Set(integrationTables);
 type InventoryRow = { table_name: Table; selected_rows: number; other_rows: number; selected_proof: string; other_proof: string };
