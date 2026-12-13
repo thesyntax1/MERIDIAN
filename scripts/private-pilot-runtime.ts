@@ -481,12 +481,10 @@ GRANT SELECT (account_id, expires_at), DELETE ON meridian.sessions TO ${operator
     const path = archivePath(cut), backupTiming = archives.get(cut);
     requirePilot(backupTiming && await sha256File(path).catch(() => null) === backupTiming.sha256, "The expected synthetic archive is missing or changed.");
     const start = performance.now();
+    await psql(pg, "Clear the pre-migrated application schema before synthetic restore", ["--command", "DROP SCHEMA IF EXISTS meridian CASCADE"]);
     await run("Restore into the new PostgreSQL database", tools.pg("pg_restore"), [...pgArgs(pg), "--dbname", pg.database,
-      "--single-transaction", "--exit-on-error", "--clean", "--if-exists", "--no-owner", "--no-privileges", path], pgEnv(pg));
-    await psql(pg, "Transfer restored object ownership to the schema owner", ["--command",
-      "REASSIGN OWNED BY meridian_pilot TO meridian_schema_owner"]);
-    await psql(pg, "Keep rehearsal database administration with its original owner", ["--command",
-      `ALTER DATABASE ${pg.database} OWNER TO meridian_pilot`]);
+      "--role", "meridian_schema_owner", "--schema=meridian", "--single-transaction", "--exit-on-error",
+      "--no-owner", "--no-privileges", path], pgEnv(pg));
     await run("Reapply runtime privileges after synthetic restore", process.execPath,
       [join(app, "node_modules/tsx/dist/cli.mjs"), "scripts/migrate-database.ts"], { MERIDIAN_MIGRATION_DATABASE_URL: pg.migrationUrl });
     const restoreMs = elapsedMs(start);
