@@ -18,6 +18,7 @@ import { CredentialVaultError, type IntegrationCredentialKeyProvider } from "./i
 import { PostgresIntegrationSyncStore } from "./integrations/store";
 import { rollbackIntegrationHistoryProtection, rollbackIntegrationSchema, rollbackIntegrationSchemaInTransaction } from "./integrations/migrations";
 import { migrations, schemaVersion } from "./schema";
+import { integrationRlsTables } from "./schema-integration-rls";
 
 const versions = (awaitable: { rows: { version: number }[] }) => awaitable.rows.map(({ version }) => version);
 const testCredentialKeys: IntegrationCredentialKeyProvider = {
@@ -28,7 +29,7 @@ const testRefreshCapabilities: ProviderRefreshCapabilities = {
   tokenRotation: "rotating", idempotency: "unsupported", uncertainOutcome: "reauthorize",
 };
 
-test("v11 upgrades through v12-v15 and an empty guarded rollback/re-upgrade preserves the legacy ledger", { timeout: 35_000 }, async () => {
+test("v11 upgrades through v12-v16 and an empty guarded rollback/re-upgrade preserves the legacy ledger", { timeout: 35_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "meridian-integrations-upgrade-"));
   let old: PGlite | undefined;
   let db: Awaited<ReturnType<typeof embeddedDatabase>> | undefined;
@@ -52,9 +53,9 @@ test("v11 upgrades through v12-v15 and an empty guarded rollback/re-upgrade pres
     await old.close(); old = undefined;
 
     db = await embeddedDatabase(dir);
-    assert.equal(schemaVersion, 15);
+    assert.equal(schemaVersion, 16);
     assert.deepEqual(versions(await db.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
-      Array.from({ length: 15 }, (_, index) => index + 1));
+      Array.from({ length: 16 }, (_, index) => index + 1));
     assert.deepEqual((await db.query("SELECT workspace_id, version, digest, row_count FROM meridian.ledger_imports WHERE workspace_id = $1", [workspaceId])).rows,
       [{ workspace_id: workspaceId, version: 1, digest: "a".repeat(64), row_count: 1 }]);
     assert.ok((await db.query("SELECT to_regclass('meridian.integration_connections') AS name")).rows[0].name);
@@ -70,7 +71,7 @@ test("v11 upgrades through v12-v15 and an empty guarded rollback/re-upgrade pres
     await db.close(); db = undefined;
 
     db = await embeddedDatabase(dir);
-    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     assert.equal((await db.query<{ count: number }>("SELECT count(*)::integer AS count FROM meridian.ledger_imports WHERE workspace_id = $1", [workspaceId])).rows[0].count, 1);
   } finally {
     try { await db?.close(); } finally { try { await old?.close(); } finally { await rm(dir, { recursive: true, force: true }); } }
@@ -255,7 +256,7 @@ async function seedNativeV12History(connectionString: string) {
 }
 
 const nativeUrl = process.env.MERIDIAN_TEST_DATABASE_URL;
-test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards empty-only rollback", { skip: !nativeUrl, timeout: 120_000 }, async () => {
+test("native PostgreSQL applies fresh and v11-upgrade v16 migrations and guards empty-only rollback", { skip: !nativeUrl, timeout: 120_000 }, async () => {
   const fresh = await createIsolatedNativeDatabase(nativeUrl!);
   let upgraded: IsolatedNativeDatabase | undefined;
   let v12HistoryNative: IsolatedNativeDatabase | undefined;
@@ -268,7 +269,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards 
     const pgVersion = (await freshDb.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
     assert.ok(pgVersion >= 170000 && pgVersion < 180000, `Native lifecycle verification requires PostgreSQL 17, received ${pgVersion}`);
     assert.deepEqual(versions(await freshDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
-      Array.from({ length: 15 }, (_, index) => index + 1));
+      Array.from({ length: 16 }, (_, index) => index + 1));
     assert.ok((await freshDb.query("SELECT to_regclass('meridian.integration_record_history') AS name")).rows[0].name);
     assert.ok((await freshDb.query("SELECT to_regclass('meridian.integration_credentials') AS name")).rows[0].name);
     assert.ok((await freshDb.query<{ name: string | null }>("SELECT to_regclass('meridian.integration_credential_refresh_leases') AS name")).rows[0]?.name);
@@ -282,7 +283,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards 
         Array.from({ length: 11 }, (_, index) => index + 1));
       throw rollbackProbe;
     }), (error) => error === rollbackProbe);
-    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
 
     await rollbackIntegrationSchema(freshDb);
     assert.deepEqual(versions(await freshDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
@@ -293,7 +294,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards 
     await freshDb.close(); freshDb = undefined;
 
     freshDb = await postgresDatabase(fresh.connectionString);
-    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     await freshDb.close(); freshDb = undefined;
 
     upgraded = await createIsolatedNativeDatabase(nativeUrl!);
@@ -324,7 +325,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards 
     upgradedDb = await postgresDatabase(upgraded.connectionString);
     const ledgerBeforeRollback = await readLegacyLedgerSnapshot(upgradedDb, workspaceId);
     assert.deepEqual(versions(await upgradedDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
-      Array.from({ length: 15 }, (_, index) => index + 1));
+      Array.from({ length: 16 }, (_, index) => index + 1));
     assert.deepEqual(ledgerBeforeRollback, {
       imports: [{ workspace_id: workspaceId, version: 1, account_id: accountId, digest: "b".repeat(64), row_count: 1,
         duplicate_count: 0, files: [{ kind: "sales", name: "pg-v11-ledger.csv" }] }],
@@ -340,17 +341,17 @@ test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards 
     await upgradedDb.close(); upgradedDb = undefined;
 
     upgradedDb = await postgresDatabase(upgraded.connectionString);
-    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     assert.deepEqual(await readLegacyLedgerSnapshot(upgradedDb, workspaceId), ledgerBeforeRollback);
 
     v12HistoryNative = await createIsolatedNativeDatabase(nativeUrl!);
     const v12History = await seedNativeV12History(v12HistoryNative.connectionString);
     v12HistoryDb = await postgresDatabase(v12HistoryNative.connectionString);
-    assert.equal((await v12HistoryDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await v12HistoryDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     assert.equal((await v12HistoryDb.query<{ status: string }>("SELECT status FROM meridian.integration_connections WHERE workspace_id = $1", [v12History.workspaceId])).rows[0].status,
       "reauth_required", "pre-vault authorized rows must not survive as active connections");
     assert.deepEqual(await readHistorySnapshot(v12HistoryDb, v12History.workspaceId), v12History.history,
-      "the v12-to-v15 migrations must leave pre-existing history unchanged");
+      "the v12-to-v16 migrations must leave pre-existing history unchanged");
     await assert.rejects(v12HistoryDb.query("UPDATE meridian.integration_record_history SET content_sha256 = $1", ["f".repeat(64)]),
       (error) => hasDatabaseError(error, "55000"));
     await assert.rejects(v12HistoryDb.query("DELETE FROM meridian.integration_record_history"),
@@ -364,7 +365,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v15 migrations and guards 
     assert.deepEqual(await store.commitPage(page(populatedRun, null, 0, null, [committed(populatedScope, "native-rollback-guard")])),
       { inserted: 1, unchanged: 0, updated: 0, conflicts: 0 });
     await assert.rejects(rollbackIntegrationSchema(upgradedDb), /contains persistent data/);
-    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     assert.equal((await upgradedDb.query<{ count: number }>("SELECT count(*)::integer AS count FROM meridian.integration_record_history WHERE workspace_id = $1", [populatedScope.workspaceId])).rows[0].count, 1);
     assert.deepEqual(await readLegacyLedgerSnapshot(upgradedDb, workspaceId), ledgerBeforeRollback);
   } finally {
@@ -627,7 +628,7 @@ async function exercisePostgresStore(db: Database) {
     await store.finishRun(runSummary(runCasLose, "blocked", "2026-11-18T14:11:00.000Z", {}, "record_conflict"));
 
     await assert.rejects(rollbackIntegrationSchema(db), /contains persistent data/);
-    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 15);
+    assert.equal((await db.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
 
     const secondScope = await createScope(db, "tenant-b"); scopes.push(secondScope);
     assert.equal(await store.getConnection(secondScope), null);
@@ -707,13 +708,16 @@ async function exercisePostgresStore(db: Database) {
     }
     await rollbackStore.finishRun(runSummary(rollbackRun, "failed", "2026-11-18T17:05:00.000Z", {}, "store_error"));
 
-    const integrationTables = ["integration_connections", "integration_sync_runs", "integration_checkpoints", "integration_records",
-      "integration_record_history", "integration_credentials", "integration_credential_refresh_leases"].sort();
-    const rls = await db.query<{ relname: string; relrowsecurity: boolean }>(`SELECT c.relname, c.relrowsecurity
+    const integrationTables = [...integrationRlsTables].sort();
+    const rls = await db.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean; policy_count: number }>(`SELECT
+        c.relname, c.relrowsecurity, c.relforcerowsecurity, count(p.policyname)::integer AS policy_count
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'meridian' AND c.relname = ANY($1::text[]) ORDER BY c.relname`, [integrationTables]);
-    assert.deepEqual(rls.rows, integrationTables.map((relname) => ({ relname, relrowsecurity: false })),
-      "integration tables do not enable RLS in this migration");
+      LEFT JOIN pg_policies p ON p.schemaname = n.nspname AND p.tablename = c.relname
+      WHERE n.nspname = 'meridian' AND c.relname = ANY($1::text[])
+      GROUP BY c.relname, c.relrowsecurity, c.relforcerowsecurity ORDER BY c.relname`, [integrationTables]);
+    assert.deepEqual(rls.rows, integrationTables.map((relname) => ({
+      relname, relrowsecurity: true, relforcerowsecurity: true, policy_count: 1,
+    })), "all integration tables must force one workspace RLS policy");
   } finally {
     for (const scope of scopes.reverse()) await cleanupScope(db, scope);
   }

@@ -10,6 +10,7 @@ import { integrationPersistenceMigration } from "./schema-integrations";
 import { integrationHistoryProtectionMigration } from "./schema-integration-history";
 import { integrationCredentialsMigration } from "./schema-integration-credentials";
 import { integrationCredentialLifecycleMigration } from "./schema-integration-lifecycle";
+import { integrationWorkspaceIsolationMigration } from "./schema-integration-rls";
 
 // Applied in order in a transaction; never change the meaning of an already applied version.
 export const initialMigration = `
@@ -113,5 +114,6 @@ export const migrations = [
   { version: 13, sql: integrationHistoryProtectionMigration },
   { version: 14, sql: integrationCredentialsMigration },
   { version: 15, sql: integrationCredentialLifecycleMigration },
+  { version: 16, sql: integrationWorkspaceIsolationMigration },
 ] as const;
 export const schemaVersion = migrations[migrations.length - 1].version;

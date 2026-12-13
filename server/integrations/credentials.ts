@@ -5,6 +5,7 @@ import type { IntegrationScope } from "../../lib/integrations/model";
 import type { SessionIdentity } from "../auth";
 import type { Database, Query } from "../database";
 import { CredentialVaultError, type CredentialKey, type IntegrationCredentialKeyProvider } from "./credential-keyring";
+import { integrationDatabaseForSession } from "./workspace-database";
 
 export type IntegrationCredentialMaterial = AdapterCredentials;
 
@@ -189,6 +190,11 @@ function decryptMaterial(scope: IntegrationScope, row: DatabaseKeyRow, key: Buff
  */
 export class PostgresIntegrationCredentialVault implements CredentialProvider {
   constructor(private readonly db: Database, private readonly keys: IntegrationCredentialKeyProvider) {}
+
+  /** Bind this server-only vault to the identity returned by the session reader before user-facing access. */
+  forSession(identity: SessionIdentity): PostgresIntegrationCredentialVault {
+    return new PostgresIntegrationCredentialVault(integrationDatabaseForSession(this.db, identity), this.keys);
+  }
 
   /** Read the generation to bind to an opaque server-side OAuth state before redirecting to a provider. */
   async authorizationGeneration(scope: IntegrationScope): Promise<number> {
@@ -729,7 +735,7 @@ export class WorkspaceIntegrationCredentialService {
 
   authorizationGeneration(identity: SessionIdentity, scope: IntegrationScope): Promise<number> {
     this.assertWorkspace(identity, scope);
-    return this.vault.authorizationGeneration(scope);
+    return this.vault.forSession(identity).authorizationGeneration(scope);
   }
 
   authorize(
@@ -739,7 +745,7 @@ export class WorkspaceIntegrationCredentialService {
     expectedGeneration: number,
   ): Promise<number> {
     this.assertWorkspace(identity, scope);
-    return this.vault.authorize(scope, credentials, expectedGeneration);
+    return this.vault.forSession(identity).authorize(scope, credentials, expectedGeneration);
   }
 
   rotateCredentials(
@@ -749,7 +755,7 @@ export class WorkspaceIntegrationCredentialService {
     expectedGeneration: number,
   ): Promise<number> {
     this.assertWorkspace(identity, scope);
-    return this.vault.rotateCredentials(scope, credentials, expectedGeneration);
+    return this.vault.forSession(identity).rotateCredentials(scope, credentials, expectedGeneration);
   }
 
   refreshCredentials(
@@ -760,21 +766,21 @@ export class WorkspaceIntegrationCredentialService {
     leaseDurationMs = 60_000,
   ): Promise<number> {
     this.assertWorkspace(identity, scope);
-    return this.vault.refreshCredentials(scope, capabilities, refresh, leaseDurationMs);
+    return this.vault.forSession(identity).refreshCredentials(scope, capabilities, refresh, leaseDurationMs);
   }
 
   rotateEncryptionKey(identity: SessionIdentity, scope: IntegrationScope): Promise<boolean> {
     this.assertWorkspace(identity, scope);
-    return this.vault.rotateEncryptionKey(scope);
+    return this.vault.forSession(identity).rotateEncryptionKey(scope);
   }
 
   requireReauthorization(identity: SessionIdentity, scope: IntegrationScope): Promise<void> {
     this.assertWorkspace(identity, scope);
-    return this.vault.requireReauthorization(scope);
+    return this.vault.forSession(identity).requireReauthorization(scope);
   }
 
   revoke(identity: SessionIdentity, scope: IntegrationScope): Promise<void> {
     this.assertWorkspace(identity, scope);
-    return this.vault.revoke(scope);
+    return this.vault.forSession(identity).revoke(scope);
   }
 }

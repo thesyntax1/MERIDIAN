@@ -2,12 +2,14 @@ import type { Database, Query } from "../database";
 import { integrationCredentialsRollbackSql } from "../schema-integration-credentials";
 import { integrationCredentialLifecycleRollbackSql } from "../schema-integration-lifecycle";
 import { integrationHistoryProtectionRollbackSql } from "../schema-integration-history";
+import { integrationWorkspaceIsolationRollbackSql } from "../schema-integration-rls";
 import { integrationPersistenceRollbackSql } from "../schema-integrations";
 
 const integrationMigrationVersion = 12;
 const integrationHistoryProtectionVersion = 13;
 const integrationCredentialsVersion = 14;
 const integrationCredentialLifecycleVersion = 15;
+const integrationWorkspaceIsolationVersion = 16;
 const migrationLock = 741008193;
 const integrationTables = [
   "meridian.integration_connections",
@@ -83,6 +85,20 @@ export async function rollbackIntegrationCredentialLifecycleInTransaction(tx: Qu
   await deleteMigrationVersion(tx, integrationCredentialLifecycleVersion);
 }
 
+/** The RLS rollback is empty-schema-only and requires a role that can see through forced RLS. */
+export async function rollbackIntegrationWorkspaceIsolationInTransaction(tx: Query) {
+  await tx.query("SELECT pg_advisory_xact_lock($1)", [migrationLock]);
+  if (await currentMigrationVersion(tx) !== integrationWorkspaceIsolationVersion) {
+    throw new Error("Integration workspace-isolation rollback is only supported from schema version 16");
+  }
+
+  // A non-bypass role must fail rather than count rows hidden by the policies it is about to remove.
+  await tx.query("SET LOCAL row_security = off");
+  await assertEmptyIntegrationTables(tx, true, true);
+  await tx.exec(integrationWorkspaceIsolationRollbackSql);
+  await deleteMigrationVersion(tx, integrationWorkspaceIsolationVersion);
+}
+
 /**
  * Roll back the v14 credential vault only when every integration table, including credentials, is empty.
  * Existing v12 connections were downgraded to reauth_required because their secrets were never vaulted.
@@ -113,8 +129,11 @@ export async function rollbackIntegrationHistoryProtectionInTransaction(tx: Quer
   await deleteMigrationVersion(tx, integrationHistoryProtectionVersion);
 }
 
-/** Roll back v15, v14, v13, and v12 atomically; every step fails closed when integration data exists. */
+/** Roll back v16 through v12 atomically; every step fails closed when integration data exists. */
 export async function rollbackIntegrationSchemaInTransaction(tx: Query) {
+  if (await currentMigrationVersion(tx) === integrationWorkspaceIsolationVersion) {
+    await rollbackIntegrationWorkspaceIsolationInTransaction(tx);
+  }
   await rollbackIntegrationCredentialLifecycleInTransaction(tx);
   await rollbackIntegrationCredentialsInTransaction(tx);
   await rollbackIntegrationHistoryProtectionInTransaction(tx);
@@ -135,6 +154,10 @@ export function rollbackIntegrationCredentials(db: Database) {
 
 export function rollbackIntegrationCredentialLifecycle(db: Database) {
   return db.transaction((tx) => rollbackIntegrationCredentialLifecycleInTransaction(tx));
+}
+
+export function rollbackIntegrationWorkspaceIsolation(db: Database) {
+  return db.transaction((tx) => rollbackIntegrationWorkspaceIsolationInTransaction(tx));
 }
 
 export function rollbackIntegrationSchema(db: Database) {

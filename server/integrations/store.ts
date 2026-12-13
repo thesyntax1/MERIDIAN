@@ -9,6 +9,8 @@ import {
   type IntegrationResource, type IntegrationScope, type UniversalRecord,
 } from "../../lib/integrations/model";
 import type { Database } from "../database";
+import type { SessionIdentity } from "../auth";
+import { integrationDatabaseForSession } from "./workspace-database";
 
 type DbRow = Record<string, unknown>;
 type ConnectionRow = DbRow & {
@@ -244,6 +246,11 @@ const historyColumns = `workspace_id, record_id, record_revision, run_id, store_
 /** PostgreSQL-backed tenant-scoped integration metadata, run history, checkpoints and normalized records. */
 export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
   constructor(private readonly db: Database) {}
+
+  /** Construct only after `authorized` / `readSession` supplied the workspace identity. */
+  static forSession(db: Database, identity: SessionIdentity): PostgresIntegrationSyncStore {
+    return new PostgresIntegrationSyncStore(integrationDatabaseForSession(db, identity));
+  }
 
   async registerPendingConnection(rawInput: NewIntegrationConnection): Promise<IntegrationConnectionRecord> {
     const input = canonicalInput(rawInput), scopeValues = valuesForScope(input.scope), id = randomUUID();
