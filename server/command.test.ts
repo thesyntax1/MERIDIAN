@@ -16,7 +16,8 @@ import { sampleFiles } from "../lib/ledger/sample";
 import { samplePlanFiles, sampleSettings, sampleStockCsv, sampleStockDate } from "../lib/replenishment/sample";
 import { readSession, registerAccount, type SessionIdentity } from "./auth";
 import { changeCustomerCommand, readCustomerCommand } from "./command";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { issueCustomerInvite, redeemCustomerInvite } from "./customer-invites";
 import { readCustomerLedger } from "./customer-ledger";
 import { commitLedger, previewLedger } from "./ledger/store";
@@ -202,7 +203,7 @@ test("the customer decision desk pins evidence, journals decisions, and reopens 
 });
 const url = process.env.MERIDIAN_TEST_DATABASE_URL;
 test("native PostgreSQL isolates workspaces and serializes competing task decisions", { skip: !url, timeout: 35_000 }, async () => {
-  const db = await postgresDatabase(url!); try { await exercise(db, true); } finally { await db.close(); }
+  const db = await postgresTestDatabase(url!); try { await exercise(db, true); } finally { await db.close(); }
 });
 
 

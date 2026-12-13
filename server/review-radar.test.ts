@@ -9,7 +9,8 @@ import { reviewParams } from "../lib/reviews/location";
 import { radarParams, radarPaths, type RadarFormat, type RadarLocation } from "../lib/reviews/radar-location";
 import { registerAccount, type SessionIdentity } from "./auth";
 import { readReviews, writeReview } from "./close-reviews";
-import { embeddedDatabase, postgresDatabase, type Database, type Query } from "./database";
+import { embeddedDatabase, type Database, type Query } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { commitLedger, previewLedger } from "./ledger/store";
 import { readReviewRadar } from "./review-radar";
 
@@ -91,7 +92,7 @@ test("private radar on embedded PostgreSQL reads latest event and saved basis, b
 });
 
 test("private radar matches native PostgreSQL and remains on one snapshot during concurrent journal and ledger writes", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try {
     await exercise(db);
     const { identity: a } = await account(db);

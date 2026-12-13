@@ -1,42 +1,46 @@
-# Sprint 3.3 — Production PostgreSQL Role Separation Design
+# Sprint 3.3 — PostgreSQL Role Separation and Verification
 
-**Status:** Review-ready design proposal only. It is **not implemented, provisioned, or verified in production**. No production credentials were accessed and no database was changed.
+**Status:** The migration/runtime split and a disposable PostgreSQL 17 role test are implemented on the active branch. Local typecheck, lint, and non-native tests pass; the native PostgreSQL 17 role test has **not yet run for this implementation** and must pass in CI. No production roles were provisioned, inspected, or changed. Sprint 3.3 remains **BLOCKED — no production GO**.
 
-## Current source finding
+## Source review and implemented boundary
 
-`getDatabase()` currently passes `DATABASE_URL` to `postgresDatabase()`. That function runs the schema migrations and then returns the same pool for application queries. The guarded integration rollback also opens `DATABASE_URL` through the migration-capable path. The repository therefore does not yet separate the production migration principal from the application runtime principal.
+The former path opened `DATABASE_URL` through a database helper that initialized the schema before returning the same pool to application queries. The guarded integration rollback also used that migration-capable path. The branch now separates those responsibilities:
+
+1. `getDatabase()` opens `DATABASE_URL` only through the runtime pool. PostgreSQL runtime startup is read-only: it checks the authenticated identity, role flags and memberships, schema/object ownership, effective and granted table/sequence/function ACLs, runtime DDL posture, and the complete expected schema history. It does not create schemas or apply migrations. Readiness failures are value-free and fail closed.
+2. `scripts/migrate-database.ts` is the explicit forward-migration command. It reads only `MERIDIAN_MIGRATION_DATABASE_URL`; `postgresMigrationDatabase()` validates the migrator login, then runs each migration transaction under `SET LOCAL ROLE meridian_schema_owner`. The ordered migration batch uses an advisory transaction lock and verifies the final schema-owner inventory and runtime grants.
+3. The guarded rollback now uses the same migration-only role path without first running forward migrations. The v16 rollback locks every protected table, disables RLS transactionally so the owner can inspect all rows, and fails closed unless the protected integration tables are empty.
+4. The synthetic private-pilot rehearsal now creates distinct schema-owner, migrator, and runtime principals and starts the application with the runtime URL. Restored objects are reassigned to the schema owner and grants are reapplied before the runtime starts.
+
+The web process must never receive the migration URL. Production still requires authorized infrastructure to provision these principals, ownership, connection secrets, and grants; this source implementation does not establish a production role or deployment configuration.
 
 ## Required principal model
 
 | Principal | Login/use | Ownership and privileges |
 |---|---|---|
-| `meridian_schema_owner` | `NOLOGIN`; used only as the effective role for approved DDL | Owns the `meridian` schema and its application objects. Must not be a superuser or have `BYPASSRLS`. Not used by the application or deployment shell as a direct login. |
-| `meridian_migrator` | Separate deployment migration job, using short-lived deployment identity where supported | Non-superuser, `NOBYPASSRLS`, no createdb/createrole/replication. May `SET ROLE meridian_schema_owner` only for the explicit migration command. It is not present in the running application environment. |
-| `meridian_runtime` | Application pool via `DATABASE_URL` | Non-owner of the schema and every `meridian` relation; `NOSUPERUSER`, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, and no membership that permits `SET ROLE` to the owner or migrator. Receives only the table, sequence, and function privileges required by the application; no schema `CREATE` or DDL. |
+| `meridian_schema_owner` | `NOLOGIN`; effective role only inside an approved migration/rollback transaction | Owns the `meridian` schema and its relations, sequences, functions, and types. `NOSUPERUSER`, `NOBYPASSRLS`, no role memberships. The deployment grants only the database `CREATE` needed to create the application schema. |
+| `meridian_migrator` | Separate migration command/job; its URL is not passed to the web process | Non-superuser, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOINHERIT`; may `SET ROLE meridian_schema_owner` through one explicit non-inheriting membership. It owns no application objects or database. |
+| `meridian_runtime` | Application pool via `DATABASE_URL` | Non-owner of the schema and all application objects; non-superuser, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOINHERIT`, and no role membership. Has schema `USAGE` but no schema/database `CREATE`; receives table DML and identity-sequence `USAGE`/`SELECT` only. The migration command grants `schema_versions` read-only access and no function `EXECUTE` by default. |
 
-The runtime role remains subject to the forced workspace policies on integration persistence/vault tables. Its transaction-local workspace GUC is derived only from a server-side authenticated session. Because a PostgreSQL role can set a custom GUC, these policies remain defense in depth against missing predicates in trusted application code, not protection against arbitrary SQL injection or a compromised runtime credential.
+The integration tables retain their v16 forced workspace policies. Application workspace context is set transaction-locally only by the session-bound database wrapper from a server-side authenticated identity. A custom PostgreSQL GUC remains spoofable by arbitrary SQL; RLS here is defense in depth against missing predicates in trusted application code, not a SQL-injection boundary.
 
-## Required application/deployment boundary
+## Disposable PostgreSQL 17 verification required before any deployment
 
-1. Make `getDatabase()` open only the runtime connection. It must not create schemas or apply migrations. At startup it should perform a value-free, fail-closed readiness check for the expected schema version and runtime-role posture.
-2. Add an explicit migration entry point that reads a distinct `MERIDIAN_MIGRATION_DATABASE_URL`, applies ordered migrations in a transaction, and verifies the effective migration role before DDL. The migration URL must never be read by the web application.
-3. Change guarded rollback tooling to use the same migration-only connection path. It must not run forward migrations implicitly before rollback.
-4. Provision owner/runtime grants and default privileges through reviewed deployment infrastructure. Grant runtime DML only where required, sequence privileges only where required, and no `CREATE` on the `meridian` schema. Do not give runtime membership in the owner or migrator role.
-5. A deployment must fail closed on a runtime-role posture mismatch; diagnostics may report only a stable reason, never a connection URL, role password, or credential.
+The `verify` workflow uses a fresh `postgres:17-alpine` service and a fixture restricted to the GitHub Actions loopback database `meridian_test`. The fixture creates distinct owner, migrator, and runtime roles with fresh random passwords, writes role URLs only to the workflow environment, and refuses an unexpected host, database, server version, existing schema, or existing role. Native legacy integration tests use a test-only administrator URL and helper; the role-separation acceptance test does not use that helper.
 
-## Disposable PostgreSQL 17 verification required before deployment
+The role test creates an isolated database, applies migrations only through `postgresMigrationDatabase()` and `applyPostgresMigrations()`, then sets `DATABASE_URL` to the isolated runtime URL and calls the real `getDatabase()` application path with a one-connection pool. It checks:
 
-In a fresh PostgreSQL 17 CI database, create distinct owner, migration, and runtime roles. Apply the complete migration set only through the migration identity, then connect through the runtime identity and verify all of the following:
+- the migration-only connection does not migrate on open, authenticates as `meridian_migrator`, uses `meridian_schema_owner` only as the effective migration role, and rejects direct database `CREATE` on the migrator;
+- runtime startup fails closed on extra table/function grants, and new schema-owner functions do not acquire `PUBLIC` or runtime `EXECUTE` by default;
+- runtime, migrator, and owner attributes, memberships, schema/database privileges, and schema/object ownership;
+- the runtime cannot `SET ROLE` to the owner or migrator, create objects in `meridian`, own schema objects, truncate/alter protected relations, or execute schema functions;
+- the exact runtime table and identity-sequence privileges, including read-only access to `schema_versions`;
+- no-context RLS behavior and workspace-A/workspace-B isolation across all seven protected integration tables, plus denial of a cross-workspace insert and hidden cross-workspace update/delete;
+- pooled connection reuse with a fixed `pg_backend_pid()` and transaction-local workspace context cleared after each A/B tenant switch.
 
-- `rolsuper = false` and `rolbypassrls = false` for the runtime role;
-- the runtime role owns neither the `meridian` schema nor any table, partition, sequence, or function in it;
-- the runtime role cannot `SET ROLE` to the owner or migrator, create schema objects, or perform DDL;
-- the runtime role has only the required application DML privileges;
-- integration-table reads and writes remain tenant-bound under the v16 forced policies, including no-context behavior and cross-tenant write denial;
-- the explicit migration command is the only path that applies or rolls back migrations.
+CI requires all three URLs and runs the schema migration before the test suite. The `native-postgres-required` test checks PostgreSQL 17 and the runtime/migrator identities; the RLS role test is not allowed to pass by being silently skipped in that job. Local test runs without a disposable PostgreSQL 17 target skip the native case and are not evidence for restricted-role behavior.
 
-The existing `server/integrations-rls.test.ts` has a **disposable PG17 restricted-role test** that creates a non-owner role with `NOSUPERUSER NOBYPASSRLS`, checks its flags and ownership, and exercises RLS across the seven integration tables. The passing CI run is evidence for that synthetic role/test only; it does not verify a deployed `meridian_runtime` role or establish the missing migration/runtime URL split.
+## Evidence boundaries and stop conditions
 
-## Production evidence and stop conditions
+The earlier schema-v16/RLS catalog guard and foreign-key inventory remain **PASS** at their stated scope. Historical disposable PostgreSQL 17 restricted-role evidence remains **CI-only** and does not validate this new migration/runtime implementation. The prior rehearsal and schema-v16 correction history remains recorded in [the Sprint 3.3 security-gate ledger](sprint-3.3-security-gate.md); historical failing runs are not erased or reclassified.
 
-Production verification requires an explicitly authorized deployment and a read-only inspection of the actual runtime role, schema owner, relation owners, role attributes, memberships, and effective grants. No production credential, role, migration, or database inspection is authorized by this design. Until the source split is implemented and reviewed, the disposable PG17 test passes, and an authorized deployment proves the live runtime principal is not an owner, superuser, or `BYPASSRLS`, keep the production database-role gate **NOT VERIFIED** and Sprint 3.3 **BLOCKED — no production GO**.
+The actual production runtime role/ACL, AWS access and cost, OAuth callback/session binding, key rotation/recovery/restore operations, and independent human review remain **NOT VERIFIED**. No production credential, shared/production database, customer data, KMS key, or marketplace connection is authorized by this design. Keep the overall gate **BLOCKED — no production GO** until the new mandatory PostgreSQL 17 CI path passes and all separate production evidence and review requirements are met.

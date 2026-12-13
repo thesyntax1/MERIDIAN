@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { hash, loginAccount, readSession, registerAccount, revokeSession } from "./auth";
 import { exportWorkspaceReport, saveImport, workspaceSnapshot } from "./workspaces";
 import { importTemplates } from "../lib/imports";
@@ -89,6 +90,6 @@ test("tenant isolation, durable revisions, authentication, and pinned CSV report
 });
 
 test("real PostgreSQL connection preserves the same constraints", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });

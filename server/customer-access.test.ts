@@ -11,7 +11,8 @@ import { hash, loginAccount, readSession, registerAccount, type SessionIdentity 
 import { inspectAccountAccess, runCustomerAccess, suspendAccountAccess } from "./customer-access";
 import { issueCustomerInvite } from "./customer-invites";
 import { customerIntake, readCustomerLedger } from "./customer-ledger";
-import { embeddedDatabase, postgresDatabase, type Database, type Query } from "./database";
+import { embeddedDatabase, type Database, type Query } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { migrations } from "./schema";
 
 const password = "disposable-pilot-access-testing-only";
@@ -113,7 +114,7 @@ test("pilot account suspension is scoped, atomic, replay-safe, and blocks a pass
 });
 const native = process.env.MERIDIAN_TEST_DATABASE_URL;
 test("native PostgreSQL preserves the same suspension and session-creation boundary", { skip: !native, timeout: 40_000 }, async () => {
-  const db = await postgresDatabase(native!);
+  const db = await postgresTestDatabase(native!);
   try { await exercise(db, seedNativeAccount); } finally { await db.close(); }
 });
 
@@ -149,7 +150,7 @@ async function checkSerialTransactions<A, B>(db: Database, first: (gate: Databas
 }
 
 test("native PostgreSQL serializes overlapping sign-in and suspension in either commit order", { skip: !native, timeout: 35_000 }, async () => {
-  const db = await postgresDatabase(native!);
+  const db = await postgresTestDatabase(native!);
   try {
     const earlyLogin = accountInput(), active = await seedNativeAccount(db, earlyLogin);
     const [newLogin, closesAfterLogin] = await checkSerialTransactions(db, (gate) => loginAccount(gate, earlyLogin),

@@ -6,7 +6,8 @@ import type { LedgerFile } from "../lib/ledger/model";
 import { planParams, type PlanPath, type PlanTool } from "../lib/planning/query";
 import { readPlanningSample } from "../lib/planning/sample";
 import { registerAccount, type SessionIdentity } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { readPlanning } from "./ledger/planning";
 import { commitLedger, ledgerHead, previewLedger } from "./ledger/store";
 
@@ -48,5 +49,5 @@ test("planning is read-only, version-pinned, tenant isolated and identical for t
   const db = await embeddedDatabase(); try { await exercise(db); } finally { await db.close(); }
 });
 test("planning snapshots and immutable exports match on native PostgreSQL", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db); } finally { await db.close(); }
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db); } finally { await db.close(); }
 });

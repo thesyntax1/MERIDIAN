@@ -13,7 +13,8 @@ import { samplePlanFiles, sampleSettings, sampleStockCsv } from "../lib/replenis
 import { hash, loginAccount, readSession, registerAccount, type SessionIdentity } from "./auth";
 import { changeCase, exportCaseJournal, readBriefing, readCase, readCases } from "./cases";
 import { cashView, previewCash, readCashCalendar, saveCash, setCashFocus } from "./cash";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { opsRules } from "../lib/ops/model";
 import { ledgerSignals } from "../lib/ops/findings";
 import { planCsv } from "../lib/replenishment/export";
@@ -143,7 +144,7 @@ test("cash scenarios, explicit focus, frozen basis and stale-source guards survi
 });
 
 test("cash calendar idempotence, monitoring CAS and tenant constraints also work on native PostgreSQL", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });
 

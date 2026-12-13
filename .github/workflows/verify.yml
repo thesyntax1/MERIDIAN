@@ -17,7 +17,7 @@ jobs:
           --health-cmd="pg_isready -U meridian -d meridian_test"
           --health-interval=5s --health-timeout=4s --health-retries=12
     env:
-      MERIDIAN_TEST_DATABASE_URL: postgresql://meridian:validation-only-password@127.0.0.1:5432/meridian_test
+      MERIDIAN_TEST_ADMIN_DATABASE_URL: postgresql://meridian:validation-only-password@127.0.0.1:5432/meridian_test
       MERIDIAN_REQUIRE_NATIVE_PG: 1
       NEXT_TELEMETRY_DISABLED: 1
     steps:
@@ -29,8 +29,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Prepare disposable PostgreSQL 17 owner, migrator and runtime roles
+        run: npm run db:prepare-test
+      - name: Apply schema through the explicit migration role
+        run: npm run db:migrate
       - name: Require the configured native PostgreSQL test target
-        run: test "$MERIDIAN_REQUIRE_NATIVE_PG" = "1" && test -n "$MERIDIAN_TEST_DATABASE_URL"
+        run: test "$MERIDIAN_REQUIRE_NATIVE_PG" = "1" && test -n "$MERIDIAN_TEST_ADMIN_DATABASE_URL" && test -n "$MERIDIAN_TEST_DATABASE_URL" && test -n "$MERIDIAN_TEST_RUNTIME_DATABASE_URL" && test -n "$MERIDIAN_MIGRATION_DATABASE_URL"
       - run: npm test
       - name: Verify sample pilot controls
         run: |

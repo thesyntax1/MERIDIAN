@@ -14,7 +14,8 @@ import { registerAccount, type SessionIdentity } from "./auth";
 import { cashFocus } from "./cash";
 import { readCustomerCommand, changeCustomerCommand } from "./command";
 import { changeCustomerRunway, readCustomerRunway } from "./customer-runway";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { commitLedger, previewLedger } from "./ledger/store";
 
 const today = cashSampleSettings.asOf;
@@ -105,5 +106,5 @@ test("approved cash forecasts, separate tracking, frozen evidence and changed-ba
 });
 const url = process.env.MERIDIAN_TEST_DATABASE_URL;
 test("native PostgreSQL serializes conflicting cash-plan tracking and denies foreign reads and writes", { skip: !url, timeout: 35_000 }, async () => {
-  const db = await postgresDatabase(url!); try { await exercise(db, true); } finally { await db.close(); }
+  const db = await postgresTestDatabase(url!); try { await exercise(db, true); } finally { await db.close(); }
 });

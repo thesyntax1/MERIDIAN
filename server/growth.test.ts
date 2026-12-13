@@ -5,7 +5,8 @@ import { growthSamplePacks } from "../lib/growth/sample";
 import { growthParams, type GrowthTool } from "../lib/growth/query";
 import type { LedgerFile } from "../lib/ledger/model";
 import { registerAccount, type SessionIdentity } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { costCommand, readGrowth } from "./ledger/growth";
 import { commitLedger, ledgerHead, ledgerRows, previewLedger } from "./ledger/store";
 
@@ -80,6 +81,6 @@ test("authoritative cost preview and same-head approval are exclusive, immutable
 });
 
 test("native PostgreSQL serializes approvals with ordinary imports and preserves old growth reports", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });

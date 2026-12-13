@@ -2,7 +2,7 @@ import type { Database, Query } from "../database";
 import { integrationCredentialsRollbackSql } from "../schema-integration-credentials";
 import { integrationCredentialLifecycleRollbackSql } from "../schema-integration-lifecycle";
 import { integrationHistoryProtectionRollbackSql } from "../schema-integration-history";
-import { integrationWorkspaceIsolationRollbackSql } from "../schema-integration-rls";
+import { integrationRlsTables, integrationWorkspaceIsolationRollbackSql } from "../schema-integration-rls";
 import { integrationPersistenceRollbackSql } from "../schema-integrations";
 
 const integrationMigrationVersion = 12;
@@ -92,8 +92,10 @@ export async function rollbackIntegrationWorkspaceIsolationInTransaction(tx: Que
     throw new Error("Integration workspace-isolation rollback is only supported from schema version 16");
   }
 
-  // A non-bypass role must fail rather than count rows hidden by the policies it is about to remove.
-  await tx.query("SET LOCAL row_security = off");
+  // Lock all protected tables before disabling RLS within this transaction. The empty-table
+  // check therefore observes every row; a failed check rolls back and restores all policies.
+  await tx.query(`LOCK TABLE ${integrationRlsTables.map((table) => `meridian.${table}`).join(", ")} IN ACCESS EXCLUSIVE MODE`);
+  await tx.exec(integrationRlsTables.map((table) => `ALTER TABLE meridian.${table} DISABLE ROW LEVEL SECURITY;`).join("\n"));
   await assertEmptyIntegrationTables(tx, true, true);
   await tx.exec(integrationWorkspaceIsolationRollbackSql);
   await deleteMigrationVersion(tx, integrationWorkspaceIsolationVersion);

@@ -6,7 +6,8 @@ import { controlSamplePacks, readControlSample } from "../lib/control/sample";
 import { readCsv } from "../lib/csv";
 import type { LedgerFile } from "../lib/ledger/model";
 import { registerAccount, type SessionIdentity } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { readControl } from "./ledger/control";
 import { commitLedger, ledgerHead, previewLedger } from "./ledger/store";
 
@@ -55,5 +56,5 @@ test("control keeps sample parity, workspace isolation and immutable full eviden
   const db = await embeddedDatabase(); try { await exercise(db); } finally { await db.close(); }
 });
 test("control is read-only with the same version and evidence semantics on native PostgreSQL", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db); } finally { await db.close(); }
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db); } finally { await db.close(); }
 });

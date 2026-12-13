@@ -16,7 +16,8 @@ import { reviewLimits, type ReviewAction, type ReviewComparison } from "../lib/r
 import { readReviewSample } from "../lib/reviews/sample";
 import { readSession, registerAccount, type SessionIdentity } from "./auth";
 import { readReviews, writeReview } from "./close-reviews";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { exportLedger } from "./ledger/reports";
 import { commitLedger, ledgerHead, previewLedger } from "./ledger/store";
 import { migrations } from "./schema";
@@ -194,7 +195,7 @@ test("dossier journal persists through restart and serializes consent and ledger
   } finally { try { await db?.close(); } finally { await rm(dir, { recursive: true, force: true }); } }
 });
 test("native PostgreSQL preserves the same dossier scope, isolation, replays and competing ledger locks", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });
 

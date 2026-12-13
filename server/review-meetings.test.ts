@@ -11,7 +11,8 @@ import type { MeetingFormat } from "../lib/meetings/location";
 import { packetParams } from "../lib/reviews/packet-location";
 import { registerAccount, readSession, type SessionIdentity } from "./auth";
 import { readReviews, writeReview } from "./close-reviews";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { commitLedger, ledgerHead, previewLedger } from "./ledger/store";
 import { readMeetings, writeMeeting } from "./review-meetings";
 import { loadReviewPacket, readReviewPacket } from "./review-packet";
@@ -124,7 +125,7 @@ test("meeting journals isolate two workspaces, serialize concurrent revisions an
   const db = await embeddedDatabase(); try { await exercise(db); } finally { await db.close(); }
 });
 test("the same meeting constraints and concurrent receipts hold on native PostgreSQL", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db); } finally { await db.close(); }
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db); } finally { await db.close(); }
 });
 
 test("an additive schema-8 upgrade preserves populated v7 archives and sessions and persists the first meeting", async () => {

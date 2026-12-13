@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { analysisSamplePacks } from "../lib/analysis/sample";
 import { readCsv } from "../lib/csv";
 import { registerAccount, type SessionIdentity } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { readAnalysis } from "./ledger/analysis";
 import { commitLedger, ledgerHead, ledgerRows, previewLedger } from "./ledger/store";
 import type { LedgerFile } from "../lib/ledger/model";
@@ -76,6 +77,6 @@ test("analysis uses exact private snapshots, earlier receipts and immutable expo
 });
 
 test("analysis snapshots and scoped report reading also work over native PostgreSQL", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });

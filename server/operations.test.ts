@@ -12,7 +12,8 @@ import { comparePlans } from "../lib/replenishment/compare";
 import { planCsv } from "../lib/replenishment/export";
 import { loginAccount, readSession, registerAccount, type SessionIdentity } from "./auth";
 import { changeCase, exportCaseJournal, readBriefing, readCase, readCases } from "./cases";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { exportLedger } from "./ledger/reports";
 import { migrations } from "./schema";
 import { commitLedger, previewLedger } from "./ledger/store";
@@ -174,7 +175,7 @@ test("durable plan revisions and evidence cases survive restart and enforce work
 });
 
 test("native PostgreSQL enforces plan idempotence and case transitions with new source versions", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });
 

@@ -10,7 +10,8 @@ import { sampleFiles } from "../lib/ledger/sample";
 import { trialCsv } from "../lib/trials/export";
 import { trialLimits } from "../lib/trials/model";
 import { readSession, registerAccount, type SessionIdentity } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { exportLedger } from "./ledger/reports";
 import { commitLedger, ledgerHead, ledgerRows, previewLedger } from "./ledger/store";
 import { migrations } from "./schema";
@@ -181,6 +182,6 @@ test("migration 6 adds an empty journal to a version-5 workspace while preservin
 });
 
 test("decision journal also serializes same-workspace changes through native PostgreSQL", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });

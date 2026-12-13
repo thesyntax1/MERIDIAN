@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import type { Database, Query } from "./database";
+import type { Database } from "./database";
 import type { SessionIdentity } from "./auth";
 import type { IntegrationScope } from "../lib/integrations/model";
 import { CredentialVaultError } from "./integrations/credential-keyring";
 import { PostgresIntegrationCredentialVault, WorkspaceIntegrationCredentialService } from "./integrations/credentials";
 import { integrationRlsTables } from "./schema-integration-rls";
-import { embeddedDatabase, postgresDatabase } from "./database";
+import { applyPostgresMigrations, embeddedDatabase, getDatabase, postgresMigrationDatabase } from "./database";
 import { PostgresIntegrationSyncStore } from "./integrations/store";
 import { integrationDatabaseForSession } from "./integrations/workspace-database";
 
-const nativeUrl = process.env.MERIDIAN_TEST_DATABASE_URL;
+const adminUrl = process.env.MERIDIAN_TEST_ADMIN_DATABASE_URL;
+const runtimeUrl = process.env.MERIDIAN_TEST_RUNTIME_DATABASE_URL;
+const migrationUrl = process.env.MERIDIAN_MIGRATION_DATABASE_URL;
 
 test("schema v16 enables and forces a workspace policy on every integration table", async () => {
   const db = await embeddedDatabase();
@@ -43,8 +45,12 @@ async function createIsolatedNativeDatabase(parentConnectionString: string): Pro
   try {
     await admin.query(`CREATE DATABASE "${name}"`);
     created = true;
+    await admin.query(`GRANT CONNECT ON DATABASE "${name}" TO meridian_migrator, meridian_runtime`);
+    await admin.query(`GRANT CREATE ON DATABASE "${name}" TO meridian_schema_owner`);
+  } catch (error) {
+    if (created) await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(() => undefined);
+    throw error;
   } finally { await admin.end(); }
-  if (!created) throw new Error("Could not create isolated RLS test database");
   const url = new URL(parentConnectionString);
   url.pathname = `/${name}`;
   return {
@@ -60,30 +66,10 @@ async function createIsolatedNativeDatabase(parentConnectionString: string): Pro
   };
 }
 
-function databaseForClient(client: InstanceType<typeof import("pg").Client>): Database {
-  const query = <T extends Record<string, unknown> = Record<string, unknown>>(executor: Query, sql: string, values?: unknown[]) =>
-    executor.query<T>(sql, values);
-  return {
-    query: <T extends Record<string, unknown> = Record<string, unknown>>(sql: string, values?: unknown[]) =>
-      query<T>({ query: (text, params) => client.query(text, params), exec: async (text) => { await client.query(text); } }, sql, values),
-    exec: async (sql) => { await client.query(sql); },
-    async transaction<T>(work: (tx: Query) => Promise<T>) {
-      await client.query("BEGIN");
-      const tx: Query = {
-        query: (sql, values) => client.query(sql, values),
-        exec: async (sql) => { await client.query(sql); },
-      };
-      try {
-        const result = await work(tx);
-        await client.query("COMMIT");
-        return result;
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
-        throw error;
-      }
-    },
-    close: () => client.end(),
-  };
+function databaseUrlFor(url: string, databaseName: string) {
+  const result = new URL(url);
+  result.pathname = `/${databaseName}`;
+  return result.toString();
 }
 
 function scopeFor(workspaceId: string, suffix: string): IntegrationScope {
@@ -153,44 +139,210 @@ async function seedWorkspace(client: InstanceType<typeof import("pg").Client>, s
   }
 }
 
-async function readRowsInWorkspace<T extends Record<string, unknown>>(
-  client: InstanceType<typeof import("pg").Client>, workspaceId: string,
-  work: () => Promise<T[]>,
-): Promise<T[]> {
-  await client.query("BEGIN");
-  try {
-    await client.query("SELECT pg_catalog.set_config('meridian.workspace_id', $1, true)", [workspaceId]);
-    const rows = await work();
-    await client.query("COMMIT");
-    return rows;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  }
-}
-
-test("native PostgreSQL 17 enforces integration RLS for a restricted non-owner role", { skip: !nativeUrl, timeout: 120_000 }, async () => {
-  const isolated = await createIsolatedNativeDatabase(nativeUrl!);
+test("native PostgreSQL 17 applies migrations through the migrator and enforces runtime grants, RLS and pooled context reset", {
+  skip: !(adminUrl && runtimeUrl && migrationUrl), timeout: 120_000,
+}, async () => {
+  const isolated = await createIsolatedNativeDatabase(adminUrl!);
   const { Client } = await import("pg");
-  const roleName = `meridian_rls_${randomUUID().replaceAll("-", "")}`;
-  const rolePassword = randomBytes(32).toString("base64url");
-  let roleCreated = false;
   let admin: InstanceType<typeof Client> | undefined;
-  let app: InstanceType<typeof Client> | undefined;
-  let adminDb: Database | undefined;
+  let runtime: Database | undefined;
+  let migrationDb: Database | undefined;
+  const previousDatabaseUrl = process.env.DATABASE_URL;
   try {
-    adminDb = await postgresDatabase(isolated.connectionString);
-    const pgVersion = (await adminDb.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
-    assert.ok(pgVersion >= 170000 && pgVersion < 180000, `RLS verification requires PostgreSQL 17, received ${pgVersion}`);
-    await adminDb.close(); adminDb = undefined;
+    const isolatedRuntimeUrl = databaseUrlFor(runtimeUrl!, isolated.name);
+    const isolatedMigrationUrl = databaseUrlFor(migrationUrl!, isolated.name);
+    process.env.DATABASE_URL = isolatedRuntimeUrl;
+    await assert.rejects(getDatabase(), /runtime database readiness check failed/,
+      "the application getDatabase path must refuse an unmigrated database rather than run DDL");
 
     admin = new Client({ connectionString: isolated.connectionString, connectionTimeoutMillis: 5_000, statement_timeout: 12_000 });
     await admin.connect();
-    await admin.query(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '${rolePassword}'`);
-    roleCreated = true;
-    await admin.query(`GRANT CONNECT ON DATABASE "${isolated.name}" TO "${roleName}"`);
-    await admin.query(`GRANT USAGE ON SCHEMA meridian TO "${roleName}"`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${integrationRlsTables.map((table) => `meridian.${table}`).join(", ")} TO "${roleName}"`);
+    assert.equal((await admin.query<{ absent: boolean }>("SELECT pg_catalog.to_regnamespace('meridian') IS NULL AS absent")).rows[0].absent, true,
+      "opening the runtime pool must not create the application schema");
+    await admin.query(`GRANT CREATE ON DATABASE "${isolated.name}" TO meridian_migrator`);
+    await assert.rejects(postgresMigrationDatabase(isolatedMigrationUrl), /migration database role is not authorized/,
+      "the migration login must fail closed if it receives direct database CREATE");
+    await admin.query(`REVOKE CREATE ON DATABASE "${isolated.name}" FROM meridian_migrator`);
+
+    migrationDb = await postgresMigrationDatabase(isolatedMigrationUrl);
+    assert.equal((await admin.query<{ absent: boolean }>("SELECT pg_catalog.to_regnamespace('meridian') IS NULL AS absent")).rows[0].absent, true,
+      "opening the explicit migration connection must not apply migrations implicitly");
+    const migrationPosture = (await migrationDb.query<{
+      session_user: string; current_user: string; migrator_login: boolean; migrator_superuser: boolean;
+      migrator_bypassrls: boolean; migrator_createdb: boolean; migrator_createrole: boolean;
+      migrator_replication: boolean; migrator_inherit: boolean; owner_login: boolean; owner_superuser: boolean;
+      owner_bypassrls: boolean; owner_createdb: boolean; owner_createrole: boolean; owner_replication: boolean;
+      owner_inherit: boolean; owner_membership: boolean; owner_settable: boolean; no_unexpected_memberships: boolean;
+      owner_no_memberships: boolean; owner_can_create_schema: boolean; migration_database_create: boolean;
+      migration_no_schema_create: boolean; migration_database_owner: boolean; owner_database_owner: boolean;
+    }>(`SELECT session_user::text AS session_user, current_user::text AS current_user,
+        migrator.rolcanlogin AS migrator_login, migrator.rolsuper AS migrator_superuser,
+        migrator.rolbypassrls AS migrator_bypassrls, migrator.rolcreatedb AS migrator_createdb,
+        migrator.rolcreaterole AS migrator_createrole, migrator.rolreplication AS migrator_replication,
+        migrator.rolinherit AS migrator_inherit, owner.rolcanlogin AS owner_login, owner.rolsuper AS owner_superuser,
+        owner.rolbypassrls AS owner_bypassrls, owner.rolcreatedb AS owner_createdb,
+        owner.rolcreaterole AS owner_createrole, owner.rolreplication AS owner_replication, owner.rolinherit AS owner_inherit,
+        pg_has_role(migrator.oid, owner.oid, 'MEMBER') AS owner_membership,
+        pg_has_role(migrator.oid, owner.oid, 'SET') AS owner_settable,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = migrator.oid AND membership.roleid <> owner.oid)
+          AS no_unexpected_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = owner.oid) AS owner_no_memberships,
+        has_database_privilege(owner.oid, current_database(), 'CREATE') AS owner_can_create_schema,
+        has_database_privilege(migrator.oid, current_database(), 'CREATE') AS migration_database_create,
+        NOT EXISTS (SELECT 1 FROM pg_namespace other_schema WHERE other_schema.nspname !~ '^pg_'
+          AND other_schema.nspname <> 'information_schema' AND has_schema_privilege(migrator.oid, other_schema.oid, 'CREATE'))
+          AS migration_no_schema_create,
+        database.datdba = migrator.oid AS migration_database_owner,
+        database.datdba = owner.oid AS owner_database_owner
+      FROM pg_roles migrator JOIN pg_roles owner ON owner.rolname = 'meridian_schema_owner'
+      JOIN pg_database database ON database.datname = current_database()
+      WHERE migrator.rolname = session_user AND migrator.rolname = 'meridian_migrator'`)).rows[0];
+    assert.deepEqual(migrationPosture, {
+      session_user: "meridian_migrator", current_user: "meridian_schema_owner",
+      migrator_login: true, migrator_superuser: false, migrator_bypassrls: false, migrator_createdb: false,
+      migrator_createrole: false, migrator_replication: false, migrator_inherit: false,
+      owner_login: false, owner_superuser: false, owner_bypassrls: false, owner_createdb: false,
+      owner_createrole: false, owner_replication: false, owner_inherit: false,
+      owner_membership: true, owner_settable: true, no_unexpected_memberships: true, owner_no_memberships: true,
+      owner_can_create_schema: true, migration_database_create: false, migration_no_schema_create: true,
+      migration_database_owner: false, owner_database_owner: false,
+    });
+    await applyPostgresMigrations(migrationDb);
+    await migrationDb.query("CREATE FUNCTION meridian.role_test_default_privilege_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+    const defaultFunctionAcl = (await admin.query<{ runtime_execute: boolean; public_execute: boolean }>(`SELECT
+      pg_catalog.has_function_privilege('meridian_runtime', function_object.oid, 'EXECUTE') AS runtime_execute,
+      EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(function_object.proacl,
+        pg_catalog.acldefault('f', function_object.proowner))) acl
+        WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE') AS public_execute
+      FROM pg_catalog.pg_proc function_object JOIN pg_catalog.pg_namespace app_namespace
+        ON app_namespace.oid = function_object.pronamespace
+      WHERE app_namespace.nspname = 'meridian' AND function_object.proname = 'role_test_default_privilege_probe'`)).rows[0];
+    assert.deepEqual(defaultFunctionAcl, { runtime_execute: false, public_execute: false },
+      "new functions created under the schema owner must not inherit PUBLIC or runtime EXECUTE");
+    await migrationDb.query("DROP FUNCTION meridian.role_test_default_privilege_probe()");
+    await migrationDb.close(); migrationDb = undefined;
+    await admin.query("GRANT TRUNCATE ON TABLE meridian.integration_connections TO meridian_runtime");
+    await assert.rejects(getDatabase({ max: 1 }), /runtime database readiness check failed/,
+      "the application pool must fail closed on unexpected runtime table privileges");
+    await admin.query("REVOKE TRUNCATE ON TABLE meridian.integration_connections FROM meridian_runtime");
+    await admin.query("GRANT EXECUTE ON FUNCTION meridian.reject_integration_history_mutation() TO meridian_runtime");
+    await assert.rejects(getDatabase({ max: 1 }), /runtime database readiness check failed/,
+      "the application pool must fail closed if the runtime can execute a schema function");
+    await admin.query("REVOKE EXECUTE ON FUNCTION meridian.reject_integration_history_mutation() FROM meridian_runtime");
+    runtime = await getDatabase({ max: 1 });
+    const pgVersion = (await runtime.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
+    assert.ok(pgVersion >= 170000 && pgVersion < 180000, `RLS verification requires PostgreSQL 17, received ${pgVersion}`);
+
+    const role = (await runtime.query<{
+      session_user: string; current_user: string; runtime_login: boolean; runtime_superuser: boolean; runtime_bypassrls: boolean;
+      runtime_createdb: boolean; runtime_createrole: boolean; runtime_replication: boolean; runtime_inherit: boolean;
+      owner_login: boolean; owner_superuser: boolean; owner_bypassrls: boolean; owner_createdb: boolean;
+      owner_createrole: boolean; owner_replication: boolean; owner_inherit: boolean;
+      migrator_login: boolean; migrator_superuser: boolean; migrator_bypassrls: boolean; migrator_createdb: boolean;
+      migrator_createrole: boolean; migrator_replication: boolean; migrator_inherit: boolean;
+      schema_owner_matches: boolean; owner_relations_match: boolean; owner_functions_match: boolean; owner_types_match: boolean;
+      schema_usage: boolean; schema_create: boolean; no_schema_create: boolean; database_create: boolean; database_owner: boolean;
+      owner_membership: boolean; migrator_membership: boolean; no_memberships: boolean;
+      owner_no_memberships: boolean; migrator_no_unexpected_memberships: boolean;
+      owns_relation: boolean; owns_function: boolean; owns_type: boolean;
+    }>(`SELECT session_user::text AS session_user, current_user::text AS current_user,
+        runtime.rolcanlogin AS runtime_login, runtime.rolsuper AS runtime_superuser, runtime.rolbypassrls AS runtime_bypassrls,
+        runtime.rolcreatedb AS runtime_createdb, runtime.rolcreaterole AS runtime_createrole,
+        runtime.rolreplication AS runtime_replication, runtime.rolinherit AS runtime_inherit,
+        owner.rolcanlogin AS owner_login, owner.rolsuper AS owner_superuser, owner.rolbypassrls AS owner_bypassrls,
+        owner.rolcreatedb AS owner_createdb, owner.rolcreaterole AS owner_createrole,
+        owner.rolreplication AS owner_replication, owner.rolinherit AS owner_inherit,
+        migrator.rolcanlogin AS migrator_login, migrator.rolsuper AS migrator_superuser, migrator.rolbypassrls AS migrator_bypassrls,
+        migrator.rolcreatedb AS migrator_createdb, migrator.rolcreaterole AS migrator_createrole,
+        migrator.rolreplication AS migrator_replication, migrator.rolinherit AS migrator_inherit,
+        namespace.nspowner = owner.oid AS schema_owner_matches,
+        NOT EXISTS (SELECT 1 FROM pg_class relation JOIN pg_namespace relation_schema ON relation_schema.oid = relation.relnamespace
+          WHERE relation_schema.nspname = 'meridian' AND relation.relowner <> owner.oid) AS owner_relations_match,
+        NOT EXISTS (SELECT 1 FROM pg_proc function JOIN pg_namespace function_schema ON function_schema.oid = function.pronamespace
+          WHERE function_schema.nspname = 'meridian' AND function.proowner <> owner.oid) AS owner_functions_match,
+        NOT EXISTS (SELECT 1 FROM pg_type type JOIN pg_namespace type_schema ON type_schema.oid = type.typnamespace
+          WHERE type_schema.nspname = 'meridian' AND type.typowner <> owner.oid) AS owner_types_match,
+        has_schema_privilege(runtime.oid, namespace.oid, 'USAGE') AS schema_usage,
+        has_schema_privilege(runtime.oid, namespace.oid, 'CREATE') AS schema_create,
+        NOT EXISTS (SELECT 1 FROM pg_namespace other_schema WHERE other_schema.nspname !~ '^pg_'
+          AND other_schema.nspname <> 'information_schema' AND has_schema_privilege(runtime.oid, other_schema.oid, 'CREATE')) AS no_schema_create,
+        has_database_privilege(runtime.oid, current_database(), 'CREATE') AS database_create,
+        database.datdba = runtime.oid AS database_owner,
+        pg_has_role(runtime.oid, owner.oid, 'MEMBER') AS owner_membership,
+        pg_has_role(runtime.oid, migrator.oid, 'MEMBER') AS migrator_membership,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = runtime.oid) AS no_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = owner.oid) AS owner_no_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = migrator.oid AND membership.roleid <> owner.oid)
+          AS migrator_no_unexpected_memberships,
+        EXISTS (SELECT 1 FROM pg_class relation WHERE relation.relnamespace = namespace.oid AND relation.relowner = runtime.oid) AS owns_relation,
+        EXISTS (SELECT 1 FROM pg_proc function WHERE function.pronamespace = namespace.oid AND function.proowner = runtime.oid) AS owns_function,
+        EXISTS (SELECT 1 FROM pg_type type WHERE type.typnamespace = namespace.oid AND type.typowner = runtime.oid) AS owns_type
+      FROM pg_roles runtime JOIN pg_roles owner ON owner.rolname = 'meridian_schema_owner'
+      JOIN pg_roles migrator ON migrator.rolname = 'meridian_migrator'
+      JOIN pg_namespace namespace ON namespace.nspname = 'meridian'
+      JOIN pg_database database ON database.datname = current_database()
+      WHERE runtime.rolname = current_user AND current_user = 'meridian_runtime'`)).rows[0];
+    assert.deepEqual(role, {
+      session_user: "meridian_runtime", current_user: "meridian_runtime",
+      runtime_login: true, runtime_superuser: false, runtime_bypassrls: false, runtime_createdb: false,
+      runtime_createrole: false, runtime_replication: false, runtime_inherit: false,
+      owner_login: false, owner_superuser: false, owner_bypassrls: false, owner_createdb: false,
+      owner_createrole: false, owner_replication: false, owner_inherit: false,
+      migrator_login: true, migrator_superuser: false, migrator_bypassrls: false, migrator_createdb: false,
+      migrator_createrole: false, migrator_replication: false, migrator_inherit: false,
+      schema_owner_matches: true, owner_relations_match: true, owner_functions_match: true, owner_types_match: true,
+      schema_usage: true, schema_create: false, no_schema_create: true, database_create: false, database_owner: false,
+      owner_membership: false, migrator_membership: false, no_memberships: true,
+      owner_no_memberships: true, migrator_no_unexpected_memberships: true,
+      owns_relation: false, owns_function: false, owns_type: false,
+    });
+
+    await assert.rejects(runtime.query("SET ROLE meridian_schema_owner"), (error: unknown) =>
+      !!error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42501");
+    await assert.rejects(runtime.query("SET ROLE meridian_migrator"), (error: unknown) =>
+      !!error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42501");
+    await assert.rejects(runtime.exec("CREATE TABLE meridian.runtime_role_ddl_probe (id integer)"), (error: unknown) =>
+      !!error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42501");
+    await assert.rejects(runtime.exec("ALTER TABLE meridian.integration_connections ADD COLUMN runtime_role_ddl_probe integer"),
+      (error: unknown) => !!error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42501");
+    await assert.rejects(runtime.exec("TRUNCATE TABLE meridian.integration_connections"),
+      (error: unknown) => !!error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42501");
+
+    const tablePrivileges = (await runtime.query<{ name: string; can_select: boolean; can_insert: boolean; can_update: boolean; can_delete: boolean;
+      can_truncate: boolean; can_reference: boolean; can_trigger: boolean }>(`SELECT relation.relname AS name,
+        has_table_privilege(current_user, relation.oid, 'SELECT') AS can_select,
+        has_table_privilege(current_user, relation.oid, 'INSERT') AS can_insert,
+        has_table_privilege(current_user, relation.oid, 'UPDATE') AS can_update,
+        has_table_privilege(current_user, relation.oid, 'DELETE') AS can_delete,
+        has_table_privilege(current_user, relation.oid, 'TRUNCATE') AS can_truncate,
+        has_table_privilege(current_user, relation.oid, 'REFERENCES') AS can_reference,
+        has_table_privilege(current_user, relation.oid, 'TRIGGER') AS can_trigger
+      FROM pg_class relation JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = 'meridian' AND relation.relkind IN ('r', 'p') ORDER BY relation.relname`)).rows;
+    assert.ok(tablePrivileges.length > integrationRlsTables.length);
+    for (const privilege of tablePrivileges) {
+      if (privilege.name === "schema_versions") {
+        assert.deepEqual([privilege.can_select, privilege.can_insert, privilege.can_update, privilege.can_delete], [true, false, false, false]);
+      } else {
+        assert.deepEqual([privilege.can_select, privilege.can_insert, privilege.can_update, privilege.can_delete], [true, true, true, true], privilege.name);
+      }
+      assert.deepEqual([privilege.can_truncate, privilege.can_reference, privilege.can_trigger], [false, false, false], privilege.name);
+    }
+    const functionPrivileges = (await runtime.query<{ name: string; can_execute: boolean }>(`SELECT procedure.proname AS name,
+      has_function_privilege(current_user, procedure.oid, 'EXECUTE') AS can_execute
+      FROM pg_proc procedure JOIN pg_namespace namespace ON namespace.oid = procedure.pronamespace
+      WHERE namespace.nspname = 'meridian' ORDER BY procedure.proname`)).rows;
+    assert.ok(functionPrivileges.length > 0, "the fixture includes the protected integration-history trigger function");
+    for (const privilege of functionPrivileges) assert.equal(privilege.can_execute, false, privilege.name);
+
+    const sequencePrivileges = (await runtime.query<{ can_usage: boolean; can_select: boolean; can_update: boolean }>(`SELECT
+      has_sequence_privilege(current_user, relation.oid, 'USAGE') AS can_usage,
+      has_sequence_privilege(current_user, relation.oid, 'SELECT') AS can_select,
+      has_sequence_privilege(current_user, relation.oid, 'UPDATE') AS can_update
+      FROM pg_class relation JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = 'meridian' AND relation.relkind = 'S'`)).rows;
+    assert.ok(sequencePrivileges.length > 0, "the fixture includes generated identity sequences");
+    for (const privilege of sequencePrivileges) assert.deepEqual(privilege, { can_usage: true, can_select: true, can_update: false });
 
     const scopeA = scopeFor(randomUUID(), "a"), scopeB = scopeFor(randomUUID(), "b"), scopeC = scopeFor(randomUUID(), "c");
     await seedWorkspace(admin, scopeA);
@@ -203,47 +355,28 @@ test("native PostgreSQL 17 enforces integration RLS for a restricted non-owner r
     [randomUUID(), scopeC.workspaceId, scopeC.storeId, scopeC.salesChannelId, scopeC.targetId, scopeC.providerId, scopeC.market, scopeC.externalAccountId]);
     await admin.end(); admin = undefined;
 
-    const appUrl = new URL(isolated.connectionString);
-    appUrl.username = roleName;
-    appUrl.password = rolePassword;
-    app = new Client({ connectionString: appUrl.toString(), connectionTimeoutMillis: 5_000, statement_timeout: 12_000 });
-    await app.connect();
-    const role = (await app.query<{ superuser: boolean; bypassrls: boolean; createdb: boolean; createrole: boolean;
-      replication: boolean; schema_create: boolean; owns_connections: boolean }>(`SELECT r.rolsuper AS superuser,
-        r.rolbypassrls AS bypassrls, r.rolcreatedb AS createdb, r.rolcreaterole AS createrole,
-        r.rolreplication AS replication, has_schema_privilege(current_user, 'meridian', 'CREATE') AS schema_create,
-        pg_get_userbyid(c.relowner) = current_user AS owns_connections
-      FROM pg_roles r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE r.rolname = current_user AND n.nspname = 'meridian' AND c.relname = 'integration_connections'`)).rows[0];
-    assert.deepEqual(role, {
-      superuser: false, bypassrls: false, createdb: false, createrole: false, replication: false,
-      schema_create: false, owns_connections: false,
-    });
-
-    const appRows = (table: string) => readRowsInWorkspace(app!, scopeA.workspaceId, async () =>
-      (await app!.query<{ workspace_id: string }>(`SELECT DISTINCT workspace_id::text FROM meridian.${table} ORDER BY workspace_id`)).rows);
+    const actorA = identityFor(scopeA, "seller-a"), actorB = identityFor(scopeB, "seller-b"), actorC = identityFor(scopeC, "seller-c");
+    const sessionDbA = integrationDatabaseForSession(runtime, actorA);
+    const sessionDbB = integrationDatabaseForSession(runtime, actorB);
+    const sessionStore = PostgresIntegrationSyncStore.forSession(runtime, actorA);
+    const backendPid = (await runtime.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid;
     for (const table of integrationRlsTables) {
-      assert.deepEqual((await app.query<{ workspace_id: string }>(`SELECT workspace_id::text FROM meridian.${table}`)).rows, [],
-        `${table} must expose no rows without workspace context`);
-      assert.deepEqual(await appRows(table), [{ workspace_id: scopeA.workspaceId }], `${table} must expose only workspace A`);
+      assert.deepEqual((await runtime.query(`SELECT workspace_id::text FROM meridian.${table}`)).rows, [],
+        `${table} must expose no rows without authenticated workspace context`);
+      assert.deepEqual((await sessionDbA.query<{ workspace_id: string }>(`SELECT DISTINCT workspace_id::text FROM meridian.${table} ORDER BY workspace_id`)).rows,
+        [{ workspace_id: scopeA.workspaceId }], `${table} must expose only workspace A`);
+      assert.deepEqual((await sessionDbB.query<{ workspace_id: string }>(`SELECT DISTINCT workspace_id::text FROM meridian.${table} ORDER BY workspace_id`)).rows,
+        [{ workspace_id: scopeB.workspaceId }], `${table} must expose only workspace B`);
+      assert.deepEqual((await runtime.query<{ visible: boolean }>(`SELECT NULLIF(current_setting('meridian.workspace_id', true), '') IS NULL AS visible`)).rows[0],
+        { visible: true }, "transaction-local workspace context must reset before pool reuse");
+      assert.equal((await runtime.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid, backendPid,
+        "the tenant switch and reset checks must reuse the same pooled PostgreSQL connection");
     }
-    assert.deepEqual((await app.query<{ workspace_id: string }>("SELECT workspace_id::text FROM meridian.integration_connections")).rows, [],
-      "transaction-local workspace context must not leak after commit");
-    assert.deepEqual(await readRowsInWorkspace(app, randomUUID(), async () =>
-      (await app!.query<{ workspace_id: string }>("SELECT workspace_id::text FROM meridian.integration_connections")).rows), [],
-    "an unrelated workspace context must not see tenant rows");
-
-    const actorA = identityFor(scopeA, "seller-a"), actorC = identityFor(scopeC, "seller-c");
-    const rawAppDb = databaseForClient(app);
-    const appDbForSession = integrationDatabaseForSession(rawAppDb, actorA);
-    const sessionStore = PostgresIntegrationSyncStore.forSession(rawAppDb, actorA);
     assert.equal((await sessionStore.getConnection(scopeA))?.scope.workspaceId, scopeA.workspaceId);
     assert.equal(await sessionStore.getConnection(scopeB), null, "a session-bound store must not read another workspace by changing scope");
-    assert.throws(() => integrationDatabaseForSession(
-      integrationDatabaseForSession(appDbForSession, actorA), actorC,
-    ), /already bound to another workspace/);
+    assert.throws(() => integrationDatabaseForSession(sessionDbA, actorB), /already bound to another workspace/);
 
-    const connectionWriteDenied = await appDbForSession.query(`INSERT INTO meridian.integration_connections
+    const connectionWriteDenied = await sessionDbA.query(`INSERT INTO meridian.integration_connections
       (id, workspace_id, store_id, sales_channel_id, target_id, provider_id, market, external_account_id,
        authentication_method, api_version, granted_scopes)
       VALUES ($1, $2, 'foreign-store', 'test-channel', 'test-target', 'test-provider', 'EU', 'foreign-account', 'oauth2', 'test-v1', '[]'::jsonb)`,
@@ -251,37 +384,28 @@ test("native PostgreSQL 17 enforces integration RLS for a restricted non-owner r
       !!error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42501");
     assert.equal(connectionWriteDenied, true, "WITH CHECK must deny a cross-workspace insert while workspace A is bound");
 
-    await readRowsInWorkspace(app, scopeA.workspaceId, async () => {
-      const updated = await app!.query(`UPDATE meridian.integration_connections SET updated_at = now() WHERE workspace_id = $1`, [scopeB.workspaceId]);
-      const deleted = await app!.query(`DELETE FROM meridian.integration_connections WHERE workspace_id = $1`, [scopeB.workspaceId]);
-      assert.equal(updated.rowCount, 0, "UPDATE must hide another tenant's rows");
-      assert.equal(deleted.rowCount, 0, "DELETE must hide another tenant's rows");
-      return [];
-    });
+    const hiddenUpdate = await sessionDbA.query(`UPDATE meridian.integration_connections SET updated_at = now()
+      WHERE workspace_id = $1 RETURNING id`, [scopeB.workspaceId]);
+    const hiddenDelete = await sessionDbA.query(`DELETE FROM meridian.integration_connections WHERE workspace_id = $1 RETURNING id`, [scopeB.workspaceId]);
+    assert.equal(hiddenUpdate.rows.length, 0, "UPDATE must hide another tenant's rows");
+    assert.equal(hiddenDelete.rows.length, 0, "DELETE must hide another tenant's rows");
 
     const unusedKeys = {
       async currentKey() { throw new CredentialVaultError("key_unavailable"); },
       async keyById() { return null; },
     };
-    const credentialService = new WorkspaceIntegrationCredentialService(new PostgresIntegrationCredentialVault(rawAppDb, unusedKeys));
+    const credentialService = new WorkspaceIntegrationCredentialService(new PostgresIntegrationCredentialVault(runtime, unusedKeys));
     assert.equal(await credentialService.authorizationGeneration(actorC, scopeC), 0,
       "credential-service reads must bind RLS to the server-session workspace");
     assert.throws(() => credentialService.authorizationGeneration(actorA, scopeC),
       (error) => error instanceof CredentialVaultError && error.code === "workspace_scope_mismatch");
   } finally {
-    try {
-      if (app) await app.end();
-    } finally {
-      try {
-        if (admin) await admin.end();
-      } finally {
-        try {
-          await isolated.drop();
-        } finally {
-          if (roleCreated) {
-            const cleanup = new Client({ connectionString: nativeUrl!, connectionTimeoutMillis: 5_000, statement_timeout: 12_000 });
-            await cleanup.connect();
-            try { await cleanup.query(`DROP ROLE IF EXISTS "${roleName}"`); } finally { await cleanup.end(); }
+    try { await migrationDb?.close(); } finally {
+      try { await runtime?.close(); } finally {
+        try { await admin?.end(); } finally {
+          try { await isolated.drop(); } finally {
+            if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+            else process.env.DATABASE_URL = previousDatabaseUrl;
           }
         }
       }

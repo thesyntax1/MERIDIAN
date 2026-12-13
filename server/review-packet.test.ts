@@ -9,7 +9,8 @@ import { reviewParams } from "../lib/reviews/location";
 import { packetParams, type PacketCut } from "../lib/reviews/packet-location";
 import { registerAccount, type SessionIdentity } from "./auth";
 import { readReviews, writeReview } from "./close-reviews";
-import { embeddedDatabase, postgresDatabase, type Database, type Query } from "./database";
+import { embeddedDatabase, type Database, type Query } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { commitLedger, previewLedger } from "./ledger/store";
 import { readReviewPacket } from "./review-packet";
 
@@ -90,5 +91,5 @@ test("embedded PostgreSQL serves a tenant-bound all-or-nothing packet unaffected
 });
 
 test("native PostgreSQL preserves packet isolation and ZIP bytes across concurrent journal/import writes; mismatched proofs fail closed", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL, timeout: 25000 }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db, true); } finally { await db.close(); }
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!); try { await exercise(db, true); } finally { await db.close(); }
 });

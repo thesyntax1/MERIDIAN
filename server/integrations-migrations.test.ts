@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Database } from "./database";
-import { embeddedDatabase, postgresDatabase } from "./database";
+import { embeddedDatabase } from "./database";
 import {
   IntegrationSyncFenceError, SafeIntegrationCallbackError, type CommittedRecord, type SyncPageCommit, type SyncRunStart, type SyncRunSummary,
 } from "../lib/integrations/contracts";
@@ -28,6 +28,43 @@ const testCredentialKeys: IntegrationCredentialKeyProvider = {
 const testRefreshCapabilities: ProviderRefreshCapabilities = {
   tokenRotation: "rotating", idempotency: "unsupported", uncertainOutcome: "reauthorize",
 };
+
+// Privileged fixture only: the production app and migration command use separate role-specific APIs.
+async function postgresMigrationFixtureDatabase(connectionString: string): Promise<Database> {
+  const { Pool } = await import("pg");
+  const pool = new Pool({ connectionString, max: 2, connectionTimeoutMillis: 5_000, statement_timeout: 12_000 });
+  const db: Database = {
+    query: (sql, values) => pool.query(sql, values),
+    exec: (sql) => pool.query(sql),
+    async transaction(work) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await work({ query: (sql, values) => client.query(sql, values), exec: (sql) => client.query(sql) });
+        await client.query("COMMIT");
+        return result;
+      } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+      finally { client.release(); }
+    },
+    close: () => pool.end(),
+  };
+  try {
+    await db.transaction(async (tx) => {
+      await tx.query("SELECT pg_catalog.pg_advisory_xact_lock($1)", [741008193]);
+      await tx.exec(`CREATE SCHEMA IF NOT EXISTS meridian;
+        CREATE TABLE IF NOT EXISTS meridian.schema_versions (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());`);
+      const { rows } = await tx.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version DESC LIMIT 1");
+      const current = rows[0]?.version ?? 0;
+      if (current > schemaVersion) throw new Error("Unsupported native migration fixture schema version");
+      for (const { version, sql } of migrations) {
+        if (version <= current) continue;
+        await tx.exec(sql);
+        await tx.query("INSERT INTO meridian.schema_versions (version) VALUES ($1)", [version]);
+      }
+    });
+    return db;
+  } catch (error) { await db.close(); throw error; }
+}
 
 test("v11 upgrades through v12-v16 and an empty guarded rollback/re-upgrade preserves the legacy ledger", { timeout: 35_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "meridian-integrations-upgrade-"));
@@ -255,7 +292,7 @@ async function seedNativeV12History(connectionString: string) {
   } finally { await client.end(); }
 }
 
-const nativeUrl = process.env.MERIDIAN_TEST_DATABASE_URL;
+const nativeUrl = process.env.MERIDIAN_TEST_ADMIN_DATABASE_URL;
 test("native PostgreSQL applies fresh and v11-upgrade v16 migrations and guards empty-only rollback", { skip: !nativeUrl, timeout: 120_000 }, async () => {
   const fresh = await createIsolatedNativeDatabase(nativeUrl!);
   let upgraded: IsolatedNativeDatabase | undefined;
@@ -265,7 +302,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v16 migrations and guards 
   let v12HistoryDb: Database | undefined;
   let populatedScope: IntegrationScope | undefined;
   try {
-    freshDb = await postgresDatabase(fresh.connectionString);
+    freshDb = await postgresMigrationFixtureDatabase(fresh.connectionString);
     const pgVersion = (await freshDb.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
     assert.ok(pgVersion >= 170000 && pgVersion < 180000, `Native lifecycle verification requires PostgreSQL 17, received ${pgVersion}`);
     assert.deepEqual(versions(await freshDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
@@ -293,7 +330,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v16 migrations and guards 
     assert.ok((await freshDb.query("SELECT to_regclass('meridian.ledger_imports') AS name")).rows[0].name);
     await freshDb.close(); freshDb = undefined;
 
-    freshDb = await postgresDatabase(fresh.connectionString);
+    freshDb = await postgresMigrationFixtureDatabase(fresh.connectionString);
     assert.equal((await freshDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     await freshDb.close(); freshDb = undefined;
 
@@ -322,7 +359,7 @@ test("native PostgreSQL applies fresh and v11-upgrade v16 migrations and guards 
       ]);
     } finally { await raw.end(); }
 
-    upgradedDb = await postgresDatabase(upgraded.connectionString);
+    upgradedDb = await postgresMigrationFixtureDatabase(upgraded.connectionString);
     const ledgerBeforeRollback = await readLegacyLedgerSnapshot(upgradedDb, workspaceId);
     assert.deepEqual(versions(await upgradedDb.query<{ version: number }>("SELECT version FROM meridian.schema_versions ORDER BY version")),
       Array.from({ length: 16 }, (_, index) => index + 1));
@@ -340,13 +377,13 @@ test("native PostgreSQL applies fresh and v11-upgrade v16 migrations and guards 
     assert.deepEqual(await readLegacyLedgerSnapshot(upgradedDb, workspaceId), ledgerBeforeRollback);
     await upgradedDb.close(); upgradedDb = undefined;
 
-    upgradedDb = await postgresDatabase(upgraded.connectionString);
+    upgradedDb = await postgresMigrationFixtureDatabase(upgraded.connectionString);
     assert.equal((await upgradedDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     assert.deepEqual(await readLegacyLedgerSnapshot(upgradedDb, workspaceId), ledgerBeforeRollback);
 
     v12HistoryNative = await createIsolatedNativeDatabase(nativeUrl!);
     const v12History = await seedNativeV12History(v12HistoryNative.connectionString);
-    v12HistoryDb = await postgresDatabase(v12HistoryNative.connectionString);
+    v12HistoryDb = await postgresMigrationFixtureDatabase(v12HistoryNative.connectionString);
     assert.equal((await v12HistoryDb.query<{ version: number }>("SELECT max(version)::integer AS version FROM meridian.schema_versions")).rows[0].version, 16);
     assert.equal((await v12HistoryDb.query<{ status: string }>("SELECT status FROM meridian.integration_connections WHERE workspace_id = $1", [v12History.workspaceId])).rows[0].status,
       "reauth_required", "pre-vault authorized rows must not survive as active connections");
@@ -773,7 +810,7 @@ test("native PostgreSQL enforces integration CAS, atomic rollback, idempotency a
   const isolated = await createIsolatedNativeDatabase(nativeUrl!);
   let db: Database | undefined;
   try {
-    db = await postgresDatabase(isolated.connectionString);
+    db = await postgresMigrationFixtureDatabase(isolated.connectionString);
     await exercisePostgresStore(db);
   } finally {
     try { await db?.close(); } finally { await isolated.drop(); }
@@ -787,7 +824,7 @@ test("native PostgreSQL serializes revoke with page commits and fences stale gen
   let pendingRevoke: Promise<void> | undefined;
   const scopes: IntegrationScope[] = [];
   try {
-    db = await postgresDatabase(isolated.connectionString);
+    db = await postgresMigrationFixtureDatabase(isolated.connectionString);
     const pgVersion = (await db.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
     assert.ok(pgVersion >= 170000 && pgVersion < 180000, `Revocation race verification requires PostgreSQL 17, received ${pgVersion}`);
 
@@ -866,8 +903,8 @@ test("native PostgreSQL refresh leases coordinate workers, fence stale owners an
   const scopes: IntegrationScope[] = [];
   let persistenceTriggerInstalled = false;
   try {
-    db = await postgresDatabase(isolated.connectionString);
-    secondDb = await postgresDatabase(isolated.connectionString);
+    db = await postgresMigrationFixtureDatabase(isolated.connectionString);
+    secondDb = await postgresMigrationFixtureDatabase(isolated.connectionString);
     const vaultA = new PostgresIntegrationCredentialVault(db, testCredentialKeys);
     const vaultB = new PostgresIntegrationCredentialVault(secondDb, testCredentialKeys);
 

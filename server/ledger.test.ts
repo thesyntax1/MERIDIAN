@@ -15,7 +15,8 @@ import { compareSellerDelivery } from "../lib/ledger/seller-delivery";
 import { importTemplates } from "../lib/imports";
 import { acceptanceFixture } from "../scripts/acceptance-fixture";
 import { hash, loginAccount, registerAccount } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { readLedgerAudit } from "./ledger/audit";
 import { readSkuDecisions } from "./ledger/decisions";
 import { readLedgerOrders } from "./ledger/orders";
@@ -258,6 +259,6 @@ test("schema migration upgrades a real v1 file while preserving accounts, sessio
 });
 
 test("ledger protocol also works through a native PostgreSQL connection", { skip: !process.env.MERIDIAN_TEST_DATABASE_URL }, async () => {
-  const db = await postgresDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
+  const db = await postgresTestDatabase(process.env.MERIDIAN_TEST_DATABASE_URL!);
   try { await exercise(db); } finally { await db.close(); }
 });

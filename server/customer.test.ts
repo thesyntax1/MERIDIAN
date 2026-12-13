@@ -9,7 +9,8 @@ import { readCustomerCommand } from "./command";
 import { issueCustomerInvite, redeemCustomerInvite, revokeCustomerInvites } from "./customer-invites";
 import { customerIntake, readCustomerLedger, readCustomerSelection } from "./customer-ledger";
 import { customerEnabled } from "./customer-policy";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 
 const flags = { MERIDIAN_CUSTOMER_UPLOADS: "1", MERIDIAN_ORIGIN: "https://staging.example.com", DATABASE_URL: "postgresql://localhost/test", MERIDIAN_ALLOW_SIGNUP: "0" };
 test("customer access is opt-in for a configured HTTPS deployment, never a default or Arena preview", () => {
@@ -123,5 +124,5 @@ test("invite, blank ledger, validated CSV, fixed report, isolation and re-login 
 });
 const native = process.env.MERIDIAN_TEST_DATABASE_URL;
 test("native PostgreSQL serializes invitation redemption and preserves versioned customer reports", { skip: !native, timeout: 30000 }, async () => {
-  const db = await postgresDatabase(native!); try { await exercise(db, true); } finally { await db.close(); }
+  const db = await postgresTestDatabase(native!); try { await exercise(db, true); } finally { await db.close(); }
 });

@@ -10,6 +10,8 @@
     "check": "next typegen && tsc --noEmit",
     "customer:invite": "tsx scripts/customer-invite.ts",
     "customer:access": "tsx scripts/customer-access.ts",
+    "db:migrate": "tsx scripts/migrate-database.ts",
+    "db:prepare-test": "tsx scripts/prepare-postgres-role-test.ts",
     "pilot:rehearse": "tsx scripts/private-pilot.ts",
     "pilot:preflight": "tsx scripts/pilot-preflight.ts",
     "sources:sample": "tsx scripts/source-intake.ts sample",

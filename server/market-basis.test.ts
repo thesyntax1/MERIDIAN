@@ -5,7 +5,8 @@ import { basisParams, linkedExamplePin, marketPin } from "../lib/expansion/basis
 import { growthSamplePacks } from "../lib/growth/sample";
 import type { LedgerFile } from "../lib/ledger/model";
 import { registerAccount, type SessionIdentity } from "./auth";
-import { embeddedDatabase, postgresDatabase, type Database } from "./database";
+import { embeddedDatabase, type Database } from "./database";
+import { postgresTestDatabase } from "./postgres-test-database";
 import { readMarketBasis } from "./ledger/market-basis";
 import { commitLedger, ledgerHead, ledgerRows, previewLedger } from "./ledger/store";
 
@@ -48,6 +49,6 @@ test("market basis uses only the authenticated ledger and exact version, with no
 
 const native = process.env.MERIDIAN_TEST_DATABASE_URL;
 test("market basis tenant and version controls hold on PostgreSQL", { skip: !native }, async () => {
-  const db = await postgresDatabase(native!);
+  const db = await postgresTestDatabase(native!);
   try { await exercise(db); } finally { await db.close(); }
 });

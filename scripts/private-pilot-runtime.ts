@@ -101,7 +101,8 @@ export async function pilotTools(signal: AbortSignal) {
 }
 
 type ArchiveCut = "before" | "after";
-type Postgres = Readonly<{ kind: "source" | ArchiveCut | "retained" | "recovery"; port: number; password: string; database: string; url: string; stop: () => Promise<void> }>;
+type Postgres = Readonly<{ kind: "source" | ArchiveCut | "retained" | "recovery"; port: number; password: string; database: string;
+  url: string; migrationUrl: string; runtimeUrl: string; stop: () => Promise<void> }>;
 export type SyntheticSuspensionDecision = Readonly<AccountAccessTarget & { sourceSelectionSha256: string }>;
 type Reply = { status: number; headers: IncomingHttpHeaders; text: string };
 type Request = { payload?: object; cookie?: string; workspace?: string; origin?: string };
@@ -159,13 +160,19 @@ export async function privatePilotRuntime(root: string, work: string, tools: Awa
     requirePilot(!clusters.has(name), "Each rehearsal cluster must be created only once.");
     const data = join(work, `pg-${name}`), pwFile = join(work, `${name}.pw`);
     const password = randomBytes(24).toString("hex");
+    const migrationPassword = randomBytes(32).toString("base64url");
+    const runtimePassword = randomBytes(32).toString("base64url");
     const db = `pilot_${name}`;
     await writeFile(pwFile, `${password}\n`, { mode: 0o600, flag: "wx" });
     await run(`Initialize ${name} PostgreSQL`, tools.pg("initdb"), ["--pgdata", data, "--username", role, "--pwfile", pwFile, "--auth=scram-sha-256", "--encoding=UTF8", "--no-locale"]);
     await unlink(pwFile);
     const port = await freePort();
     await appendFile(join(data, "postgresql.conf"), `\nlisten_addresses = '${host}'\nport = ${port}\nunix_socket_directories = ''\n`);
-    const pg: Postgres = Object.freeze({ kind: name, port, password, database: db, url: `postgresql://${role}:${password}@${host}:${port}/${db}?sslmode=disable`, stop: async () => {
+    const url = `postgresql://${role}:${password}@${host}:${port}/${db}?sslmode=disable`;
+    const migrationUrl = new URL(url); migrationUrl.username = "meridian_migrator"; migrationUrl.password = migrationPassword;
+    const runtimeUrl = new URL(url); runtimeUrl.username = "meridian_runtime"; runtimeUrl.password = runtimePassword;
+    const pg: Postgres = Object.freeze({ kind: name, port, password, database: db, url,
+      migrationUrl: migrationUrl.toString(), runtimeUrl: runtimeUrl.toString(), stop: async () => {
       // Only ever stop a server from the unique data directory created above.
       try { await access(join(data, "postmaster.pid")); }
       catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return; throw err; }
@@ -174,6 +181,19 @@ export async function privatePilotRuntime(root: string, work: string, tools: Awa
     defer(pg.stop);
     await run(`Start ${name} PostgreSQL`, tools.pg("pg_ctl"), ["start", "-D", data, "-l", join(work, `pg-${name}.log`), "-w", "-t", "25"]);
     await run(`Create ${name} database`, tools.pg("createdb"), [...pgArgs(pg), "--template=template0", db], pgEnv(pg));
+    const roleFile = join(work, `${name}-database-roles.sql`);
+    await writeFile(roleFile, `CREATE ROLE meridian_schema_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
+CREATE ROLE meridian_migrator LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '${migrationPassword}';
+CREATE ROLE meridian_runtime LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD '${runtimePassword}';
+GRANT meridian_schema_owner TO meridian_migrator WITH INHERIT FALSE, SET TRUE;
+GRANT CONNECT ON DATABASE ${db} TO meridian_migrator, meridian_runtime;
+GRANT CREATE ON DATABASE ${db} TO meridian_schema_owner;
+CREATE SCHEMA meridian AUTHORIZATION meridian_schema_owner;
+GRANT USAGE ON SCHEMA meridian TO meridian_runtime;\n`, { mode: 0o600, flag: "wx" });
+    try { await psql(pg, `Provision ${name} migration and runtime roles`, ["--single-transaction", "--file", roleFile]); }
+    finally { await unlink(roleFile); }
+    await run(`Migrate ${name} with the migration identity`, process.execPath,
+      [join(app, "node_modules/tsx/dist/cli.mjs"), "scripts/migrate-database.ts"], { MERIDIAN_MIGRATION_DATABASE_URL: pg.migrationUrl });
     clusters.set(name, pg);
     return pg;
   }
@@ -335,7 +355,7 @@ GRANT SELECT (account_id, expires_at), DELETE ON meridian.sessions TO ${operator
     requirePilot(address && typeof address === "object", "Could not open the private loopback endpoint.");
     port = await freePort(); // Lease only after the HTTPS server's port is occupied.
     const origin = `https://${host}:${address.port}`;
-    const appEnv = { DATABASE_URL: pg.url, MERIDIAN_ORIGIN: origin, MERIDIAN_ALLOW_SIGNUP: "0",
+    const appEnv = { DATABASE_URL: pg.runtimeUrl, MERIDIAN_ORIGIN: origin, MERIDIAN_ALLOW_SIGNUP: "0",
       MERIDIAN_CUSTOMER_UPLOADS: mode === "closed" ? "0" : "1", MERIDIAN_PREVIEW_SITE: "0" };
     const child = spawn(process.execPath, [join(app, next), "start", "-H", host, "-p", String(port)], { env: { ...env, ...appEnv }, cwd: app, stdio: "ignore" });
     let ended = false;
@@ -462,7 +482,13 @@ GRANT SELECT (account_id, expires_at), DELETE ON meridian.sessions TO ${operator
     requirePilot(backupTiming && await sha256File(path).catch(() => null) === backupTiming.sha256, "The expected synthetic archive is missing or changed.");
     const start = performance.now();
     await run("Restore into the new PostgreSQL database", tools.pg("pg_restore"), [...pgArgs(pg), "--dbname", pg.database,
-      "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges", path], pgEnv(pg));
+      "--single-transaction", "--exit-on-error", "--clean", "--if-exists", "--no-owner", "--no-privileges", path], pgEnv(pg));
+    await psql(pg, "Transfer restored object ownership to the schema owner", ["--command",
+      "REASSIGN OWNED BY meridian_pilot TO meridian_schema_owner"]);
+    await psql(pg, "Keep rehearsal database administration with its original owner", ["--command",
+      `ALTER DATABASE ${pg.database} OWNER TO meridian_pilot`]);
+    await run("Reapply runtime privileges after synthetic restore", process.execPath,
+      [join(app, "node_modules/tsx/dist/cli.mjs"), "scripts/migrate-database.ts"], { MERIDIAN_MIGRATION_DATABASE_URL: pg.migrationUrl });
     const restoreMs = elapsedMs(start);
     await verifyGrantPresence(pg, "restored");
     if (cut === "after") {
