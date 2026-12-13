@@ -111,6 +111,10 @@ jobs:
           version=${version%.}
           if [ -n "$version" ]; then
             printf -- '- Native rehearsal PostgreSQL: `%s`\n' "$version" >> "$GITHUB_STEP_SUMMARY"
+            safe_version=${version//%/%25}
+            safe_version=${safe_version//$'\r'/%0D}
+            safe_version=${safe_version//$'\n'/%0A}
+            printf '::notice title=Private-pilot PostgreSQL::%s\n' "$safe_version"
           else
             printf -- '- Native rehearsal PostgreSQL: not captured before PostgreSQL preflight completed.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
