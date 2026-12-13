@@ -122,5 +122,10 @@ jobs:
           else
             printf -- '- Native rehearsal PostgreSQL: not captured before PostgreSQL preflight completed.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ "$result" -ne 0 ]; then
+            printf '\n### Sanitized private-pilot phase output\n```text\n' >> "$GITHUB_STEP_SUMMARY"
+            sed -n '/^\[private pilot\]/p' "$log" | tail -n 8 >> "$GITHUB_STEP_SUMMARY"
+            printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
           cat "$log"
           exit "$result"

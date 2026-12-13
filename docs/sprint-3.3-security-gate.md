@@ -77,16 +77,14 @@ No reviewer is assigned. A human reviewer other than the authoring agent must ex
 - **Post-fix PASS:** [49110617008](https://github.com/thesyntax1/MERIDIAN/actions/runs/49110617008) on current SHA `c983cec2382d4781497e5f5efd4de46cae533c56` reports every committed workflow step successful, including `npm test` and the full `Rehearse private-pilot recovery, scoped removal and scoped financial return` step. That rehearsal executes the synthetic seed, rollback comparison, scoped removal, and unrelated-row preservation assertions.
 - The rehearsal's own `postgres --version` output was `postgres (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg26.04+5)`. The separate RLS/restricted-role test used the disposable PostgreSQL 17 service and asserts server major 17. The workflow PASS is not a production security-gate PASS, AWS recovery result, or production database-role verification.
 
-### E-07 — Role-separation local validation; native CI pending
+### E-07 — Role-separation first native CI result; rehearsal failure remains blocking
 
-- **Source basis:** working tree based on `c4ad6bff4a57aaf6cac5c86f924f7ecb2f5dee75`; the new implementation was not yet committed when these local commands ran.
-- `npm run check`: passed (`next typegen && tsc --noEmit`).
-- `npm test`: **615 tests total; 590 passed, 0 failed, 25 skipped**. The PostgreSQL 17 role-separation test and all native PostgreSQL cases were skipped because no local `psql`/`initdb` or PostgreSQL test URLs were available. This is not native role/RLS evidence.
-- `npm run lint`: passed with **0 errors and 14 React-hook warnings** in existing UI components; no changed database-role/test file warnings.
-- `npm run build`: passed. `git diff --check`: passed.
-- Runtime readiness now checks effective DML plus exact ACL entries for tables, identity sequences, and functions; it rejects direct migrator database `CREATE`, and uses global schema-owner function defaults that do not expose `EXECUTE` to `PUBLIC`. The native acceptance test deliberately adds unsafe migrator/runtime grants and verifies startup rejection before restoring the approved posture.
-- The workflow now provisions separate admin, migrator, and runtime URLs on disposable PostgreSQL 17, explicitly migrates through the migrator, verifies all identities are available, and runs the actual application-pool RLS/pooling test. The current implementation still awaits that hosted CI run and the modified synthetic rehearsal run.
-- **Status:** local source checks **PASS**; restricted-role/RLS and rehearsal verification for this implementation **NOT VERIFIED — CI only**.
+- **Implementation SHA:** `8bd7d4820c5cec99a413d841b1a441988851f777` (commit `8bd7d48`).
+- Local `npm run check`, `npm run lint` (0 errors, 14 React-hook warnings), `npm test` (**615 total; 590 passed, 0 failed, 25 skipped**), and `git diff --check` passed. Local native PostgreSQL tests were skipped; these results are not native database evidence.
+- **CI run:** [49117040501](https://github.com/thesyntax1/MERIDIAN/actions/runs/49117040501). The disposable PostgreSQL 17 role fixture, explicit migrator migration, required-URL preflight, and `npm test` all passed. Because `MERIDIAN_REQUIRE_NATIVE_PG=1` and the separate admin/runtime/migrator URLs were required, the `npm test` step included the PostgreSQL 17 role-separation acceptance test; it passed for this SHA. Sample controls, typecheck, build, whitespace check, and native rehearsal-tool preparation also passed.
+- The final private-pilot rehearsal **failed**. Its PostgreSQL toolchain reported 18.7; the Actions step's exact failing phase/diagnostic could not be retrieved (`gh run view --log-failed` returned EOF from the log service). This failure is not being treated as a pass or attributed to a specific cause. The workflow was updated to surface the sanitized final `[private pilot]` lines in the next run summary.
+- Runtime readiness checks effective table DML plus exact table/sequence/function ACL entries; rejects direct migrator database `CREATE` and unsafe runtime `TRUNCATE`/function `EXECUTE`; schema-owner function defaults revoke `PUBLIC` execution. The native test also exercises these fail-closed cases.
+- **Status:** new disposable PostgreSQL 17 role/RLS acceptance **PASS — CI scope only**; modified private-pilot rehearsal **FAIL — diagnosis/rerun pending**; production role/ACL remains **NOT VERIFIED**. Overall Sprint 3.3 remains **BLOCKED — no production GO**.
 
 ## Test suite summary (fix commit `912c2d63deeafa5b0653295d80847ff3e49e7bdb`; latest historical verification SHA `c983cec2382d4781497e5f5efd4de46cae533c56`)
 
@@ -106,7 +104,7 @@ A Vercel `list_projects` read returned a truncated, over-inclusive response cont
 
 ## Remaining blockers
 
-1. Run the current source implementation through the mandatory disposable PostgreSQL 17 CI path and confirm the actual `getDatabase()` runtime pool, migration identity, ownership/grants, tenant isolation, and pooled-context reset pass. The source split is implemented; this new CI evidence is pending. Even after that CI pass, the deployed production runtime role/ACL remains **NOT VERIFIED** until a separately authorized deployment proves its live posture.
+1. Diagnose and rerun the modified private-pilot recovery rehearsal after the failure in run `49117040501`; require a full workflow PASS. The disposable PostgreSQL 17 role/RLS acceptance test passed on the same SHA, but this does not verify the deployed production runtime role/ACL, which remains **NOT VERIFIED** until a separately authorized deployment proves its live posture.
 2. Have the user review the AWS evaluation/drill plan. Access, price, workload identity, regional behavior, and recovery remain unverified until an authorized non-production account/environment exists.
 3. Assign a human reviewer independent of the authoring agent.
 4. Obtain separate approval for any real non-production key-rotation/recovery/restore operation after the plan is reviewed. This does not authorize production work.
