@@ -482,6 +482,8 @@ GRANT SELECT (account_id, expires_at), DELETE ON meridian.sessions TO ${operator
     requirePilot(backupTiming && await sha256File(path).catch(() => null) === backupTiming.sha256, "The expected synthetic archive is missing or changed.");
     const start = performance.now();
     await psql(pg, "Clear the pre-migrated application schema before synthetic restore", ["--command", "DROP SCHEMA IF EXISTS meridian CASCADE"]);
+    await psql(pg, "Create the synthetic restore schema under the schema owner", ["--command",
+      "CREATE SCHEMA meridian AUTHORIZATION meridian_schema_owner"]);
     await run("Restore into the new PostgreSQL database", tools.pg("pg_restore"), [...pgArgs(pg), "--dbname", pg.database,
       "--role", "meridian_schema_owner", "--schema=meridian", "--single-transaction", "--exit-on-error",
       "--no-owner", "--no-privileges", path], pgEnv(pg));
