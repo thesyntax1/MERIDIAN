@@ -100,4 +100,19 @@ jobs:
             fi
           done
       - name: Rehearse private-pilot recovery, scoped removal and scoped financial return
-        run: npm run pilot:rehearse
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/private-pilot-rehearsal.log"
+          set +e
+          npm run pilot:rehearse >"$log" 2>&1
+          result=$?
+          set -e
+          version=$(sed -n 's/^\[private pilot\] Native rehearsal PostgreSQL: //p' "$log" | tail -n 1)
+          version=${version%.}
+          if [ -n "$version" ]; then
+            printf -- '- Native rehearsal PostgreSQL: `%s`\n' "$version" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf -- '- Native rehearsal PostgreSQL: not captured before PostgreSQL preflight completed.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat "$log"
+          exit "$result"
