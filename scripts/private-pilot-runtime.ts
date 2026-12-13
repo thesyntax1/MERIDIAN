@@ -23,16 +23,58 @@ const sources = ["app", "components", "fixtures", "lib", "public", "scripts", "s
 
 // Do not carry .env, DATABASE_URL, PG*, npm hooks, public-host flags, or the operator's home into the rehearsal.
 const baseEnv = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? "", LANG: "C", LC_ALL: "C", NODE_ENV: "production" });
+const safeDiagnosticEnvKey = /(?:PASSWORD|PASSWD|TOKEN|SECRET|API[_-]?KEY|DATABASE_URL|CONNECTION|CREDENTIAL|AUTHORIZATION|COOKIE|(?:^|_)URL$)/i;
+const maxDiagnosticLength = 320;
+export function safeStderrDetail(stderr: unknown, env: Readonly<Record<string, string | undefined>>) {
+  if (typeof stderr !== "string" || !stderr.trim()) return "";
+  let text = stderr.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+  for (const [name, value] of Object.entries(env)) {
+    if (value && (safeDiagnosticEnvKey.test(name) || /^(?:HOME|TMPDIR|TMP|TEMP)$/i.test(name))) {
+      text = text.split(value).join("[redacted]");
+    }
+  }
+  const candidate = text.split(/\r?\n/).map((line) => line.trim()).find((line) =>
+    /^(?:ERROR|FATAL|PANIC):\s*/i.test(line) ||
+    /^(?:psql|postgres|pg_ctl|initdb|createdb|pg_dump|pg_restore):\s*(?:error|fatal|panic):\s*/i.test(line) ||
+    /^pg_ctl:\s+could not (?:start|stop) server\b/i.test(line));
+  if (!candidate) return "";
+  if (/\b(?:password authentication failed|authentication failed|no password supplied|SASL authentication failed)\b/i.test(candidate)) {
+    return "Database authentication failed.";
+  }
+  if (/\b(?:connection to server|could not connect|connection refused|connection timed out|network is unreachable|server closed the connection|could not translate host name|postgres(?:ql)?:\/\/)/i.test(candidate) ||
+    (/^psql:\s*error:/i.test(candidate) && /\b(?:host|port|socket|ssl|network)\b/i.test(candidate)) ||
+    (/\bconnection\b/i.test(candidate) && /\b(?:host|server|port|address|socket|network|ssl|timeout)\b/i.test(candidate))) {
+    return "Database connection failed.";
+  }
+  const detail = candidate
+    .replace(/\b(?:postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?):\/\/[^\s"'<>]+/gi, "[connection redacted]")
+    .replace(/\b(?:https?|wss?):\/\/[^\s"'<>]+/gi, "[URL redacted]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [redacted]")
+    .replace(/\b([\w-]*(?:password|passwd|pwd|token|secret|api[_-]?key|credential|authorization|cookie))\b\s*(?:=|:)\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, (_match, name: string) => `${name}=[redacted]`)
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email redacted]")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[identifier redacted]")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[token redacted]")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[address redacted]")
+    .replace(/\bport\s+\d+\b/gi, "port [redacted]")
+    .replace(/"[^"\r\n]*"/g, '"[redacted]"')
+    .replace(/'[^'\r\n]*'/g, "'[redacted]'")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[value redacted]")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return detail.slice(0, maxDiagnosticLength);
+}
 async function command(label: string, file: string, args: string[], options: { env: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal; timeout?: number }, expectedExit = 0) {
   try {
     const { stdout } = await exec(file, args, { timeout: 45_000, maxBuffer: 2_000_000, ...options });
     if (expectedExit === 0) return stdout;
   } catch (error) {
-    // execFile errors can include command arguments, logs and an invitation. Do not print them.
-    const failure = error as { code?: string | number; stdout?: string };
+    // Never print child arguments, stdout, raw logs, invitations, or unfiltered error messages.
+    const failure = error as { code?: string | number; stdout?: string; stderr?: string };
     if (failure.code === expectedExit && typeof failure.stdout === "string") return failure.stdout;
     if (failure.code === "ENOENT") throw new PilotFailure(`${label}: executable not found. See the private pilot prerequisites.`);
-    throw new PilotFailure(`${label} failed${options.signal?.aborted ? " (interrupted)" : ""}.`);
+    const detail = safeStderrDetail(failure.stderr, options.env);
+    throw new PilotFailure(`${label} failed${options.signal?.aborted ? " (interrupted)" : ""}.${detail ? ` Diagnostic: ${detail}` : ""}`);
   }
   throw new PilotFailure(`${label}: expected exit status ${expectedExit}, got 0.`);
 }

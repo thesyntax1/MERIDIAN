@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { accessUuid, type AccountAccessTarget } from "../server/customer-access";
+import { integrationRlsTables } from "../server/schema-integration-rls";
 import { requirePilot } from "./private-pilot-guard";
 
-// Test-only ownership inventory for schema 15. No discovery-based deletes or operator entrypoint.
+// Test-only ownership inventory for schema 16. No discovery-based deletes or operator entrypoint.
 // Integration rows are witnessed but never removed: history is append-only, credentials are
 // revoked through the vault, and v15 generation/refresh state is not workspace-purgeable.
 // Children precede parents; the workspace/account links cannot be removed while their evidence exists.
@@ -31,17 +32,30 @@ const foreignKeys = `SELECT jsonb_agg(jsonb_build_array(s.nspname, a.relname, t.
   JOIN pg_class b ON b.oid = c.confrelid JOIN pg_namespace t ON t.oid = b.relnamespace
   WHERE c.contype = 'f' AND (s.nspname = 'meridian' OR t.nspname = 'meridian')`;
 const schema15ForeignKeysSha256 = "1bf5008648945cde400904f823b4bf21331b3236825189f809dee1d9bc95dede";
+const schemaVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] as const;
+const expectedRlsTables = [...integrationRlsTables].sort();
+const expectedWorkspacePolicy = "(workspace_id = (NULLIF(current_setting('meridian.workspace_id'::text, true), ''::text))::uuid)";
 type LifecycleDatabase = "pilot_before" | "pilot_recovery";
-const guardCatalog = (database: LifecycleDatabase) => `DO $pilot_guard$ BEGIN
+export const guardCatalog = (database: LifecycleDatabase) => `DO $pilot_guard$ BEGIN
   IF current_database() IS DISTINCT FROM '${database}' OR
     EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()) OR
     (SELECT array_agg(c.relname::text ORDER BY c.relname::text COLLATE "C") FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'meridian' AND c.relkind IN ('r','p','f','v','m')) IS DISTINCT FROM ${textArray(inventoryTables)} OR
-    (SELECT array_agg(version ORDER BY version) FROM meridian.schema_versions) IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] OR
+    (SELECT array_agg(version ORDER BY version) FROM meridian.schema_versions) IS DISTINCT FROM ARRAY[${schemaVersions.join(",")}] OR
     ${digest(`(${foreignKeys})`)} IS DISTINCT FROM '${schema15ForeignKeysSha256}' OR
     EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'meridian'
-      AND (c.relkind IN ('p','f','v','m') OR c.relrowsecurity OR c.relhassubclass OR c.relispartition OR c.relhasrules)) OR
+      AND (c.relkind IN ('p','f','v','m') OR
+        c.relrowsecurity IS DISTINCT FROM (c.relname::text = ANY(${textArray(expectedRlsTables)}) ) OR
+        c.relforcerowsecurity IS DISTINCT FROM (c.relname::text = ANY(${textArray(expectedRlsTables)}) ) OR
+        c.relhassubclass OR c.relispartition OR c.relhasrules)) OR
+    (SELECT array_agg(p.tablename::text ORDER BY p.tablename::text COLLATE "C") FROM pg_policies p
+      WHERE p.schemaname = 'meridian') IS DISTINCT FROM ${textArray(expectedRlsTables)} OR
+    EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'meridian' AND
+      (p.policyname IS DISTINCT FROM 'meridian_workspace_isolation' OR p.permissive IS DISTINCT FROM 'PERMISSIVE' OR
+        p.roles::text[] IS DISTINCT FROM ARRAY['public']::text[] OR p.cmd IS DISTINCT FROM 'ALL' OR
+        p.qual IS DISTINCT FROM $expected_workspace_policy$${expectedWorkspacePolicy}$expected_workspace_policy$ OR
+        p.with_check IS DISTINCT FROM $expected_workspace_policy$${expectedWorkspacePolicy}$expected_workspace_policy$)) OR
     (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'meridian' AND NOT t.tgisinternal) <> 1 OR
     NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid

@@ -24,7 +24,9 @@ async function main() {
   process.on("SIGINT", interrupt); process.on("SIGTERM", interrupt);
   try {
     say("Preflight: local tools only. Existing databases and preview endpoints are not used.");
-    const tools = await pilotTools(signal), work = await mkdtemp(join(tmpdir(), "meridian-private-pilot-"));
+    const tools = await pilotTools(signal);
+    say(`Native rehearsal PostgreSQL: ${tools.postgres}.`);
+    const work = await mkdtemp(join(tmpdir(), "meridian-private-pilot-"));
     const stops: (() => Promise<void>)[] = [];
     let step = "prepare the isolated build";
     let cleaned = true;
