@@ -11,7 +11,7 @@
 **Latest full workflow run:** [49120190345](https://github.com/thesyntax1/MERIDIAN/actions/runs/49120190345) — success, including native PostgreSQL 17 role/RLS acceptance and the private-pilot recovery/removal/financial-return rehearsal
 **Overall result:** **BLOCKED — no production GO.**
 
-**Current implementation update:** The runtime/migration PostgreSQL split, distinct owner/migrator/runtime roles, and real `getDatabase()` role/RLS/pool-reuse test are implemented. The corrected code passed the full CI workflow on SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad`: the disposable PostgreSQL 17 role/RLS test, required checks/build, and synthetic private-pilot rehearsal all passed. This is CI-only evidence. No production role/ACL, AWS/KMS operation, OAuth callback/session binding, or independent human review has been verified; none of this authorizes production use.
+**Current implementation update:** The runtime/migration PostgreSQL split, distinct owner/migrator/runtime roles, and real `getDatabase()` role/RLS/pool-reuse test are implemented. The corrected code passed the full CI workflow on SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad`: the disposable PostgreSQL 17 role/RLS test, required checks/build, and synthetic private-pilot rehearsal all passed. This is CI-only evidence. Two later, uncommitted source-level follow-ups (SEC-01 runtime membership and SEC-02 stale run completion) are recorded below and are not covered by that CI SHA. No production role/ACL, AWS/KMS operation, OAuth callback/session binding, or independent human review has been verified; none of this authorizes production use.
 
 This is a bounded security gate, not a production authorization. No production credentials or AWS resources were accessed, and no production deployment, marketplace connection, or remote database write/migration was performed. Earlier CI evidence below belongs to its recorded source SHAs, and historical rehearsal failures remain recorded rather than erased. The schema-v16 guard correction and its CI evidence remain intact. Other pre-existing worktree changes are unrelated and are not part of this gate.
 
@@ -22,6 +22,17 @@ The user authorized a **disposable PostgreSQL 17 CI service** for RLS/restricted
 - **PASS** means the specifically named control was exercised and its result is recorded. A PASS is limited to the test and environment stated; it is not production authorization.
 - **FAIL** means an in-scope required control or verification step produced a failure, or a required source control was positively found absent.
 - **NOT VERIFIED** means authorized environment, provider proof, human review, or an actual test/drill is still missing. It is not a pass or an assertion that the control works.
+
+## Current uncommitted source-level follow-up (2026-11-18)
+
+The source changes below are in the current working tree, are not committed, and are **not included** in the previously cited CI SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad` or run `49120190345`. Do not treat that earlier CI pass as verification of these changes.
+
+| Finding | Working-tree correction | Local evidence and remaining limit |
+|---|---|---|
+| **SEC-01 — runtime role can be granted to another role** | `server/database.ts` now rejects any `pg_auth_members` row whose granted role is `meridian_runtime`, in addition to rejecting memberships where runtime is itself the member. This catches direct grants and membership paths through a `NOLOGIN` bridge. `server/integrations-rls.test.ts` adds direct-login and indirect-bridge PostgreSQL 17 readiness regressions. | `npm run check` passes and the full local suite passes, but the PostgreSQL 17 acceptance test is skipped because the disposable native-test URLs are not configured. The added native regression has **not been exercised** on this working tree. **NOT VERIFIED — native runtime-role behavior.** |
+| **SEC-02 — stale run can be finalized after credential revocation** | `PostgresIntegrationSyncStore.finishRun()` locks the connection and run, requires `authorized` plus matching run/connection credential generations before recording `completed`, and repeats the guard on the success-timestamp update. A fence is reported as `blocked` / `credential_error` by the engine rather than stale success. Regressions cover revoke, reauthorization, and engine handling. | PGlite regression and engine tests pass as part of local `npm test` (**617 total; 592 passed, 0 failed, 25 skipped**). `npm run check` passes. Native PostgreSQL was unavailable locally, so this is PGlite/source evidence, not PostgreSQL 17 race evidence. |
+
+`npm run lint` also exits 0 with **0 errors and 14 existing React-hook warnings** in component files. A direct trailing-whitespace scan passed for the edited files. No production database, OAuth callback, KMS, recovery operation, or reviewer was used or verified; the overall gate remains **BLOCKED — no production GO**.
 
 ## Gate ledger
 

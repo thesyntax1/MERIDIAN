@@ -526,13 +526,16 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
     if (!validSummary(summary)) throw new Error("Invalid integration run summary");
     await this.db.transaction(async (tx) => {
       const connectionValues = valuesForScope(summary.scope);
-      const { rows: lockedConnections } = await tx.query(`SELECT id FROM meridian.integration_connections
-        WHERE ${connectionScopeFilter} FOR UPDATE`, connectionValues);
-      if (!lockedConnections.length) throw new Error("Integration run is not active in this scope");
+      const { rows: lockedConnections } = await tx.query<DbRow & { id: string; status: string; credential_generation: number }>(
+        `SELECT id, status, credential_generation FROM meridian.integration_connections
+          WHERE ${connectionScopeFilter} FOR UPDATE`, connectionValues);
+      const connection = lockedConnections[0];
+      if (!connection) throw new Error("Integration run is not active in this scope");
       const values = runIdentityValues(summary.scope, summary.runId, summary.resource);
-      const { rows } = await tx.query<RunRow>(`SELECT status, started_at, finished_at, pages_read, source_records, normalized_records,
-        inserted_records, unchanged_records, updated_records, warning_count, failure_code, retry_count, last_retry_code,
-        retry_scheduled_at, retry_delay_ms FROM meridian.integration_sync_runs WHERE ${runScopeFilter} FOR UPDATE`, values);
+      const { rows } = await tx.query<RunRow & { credential_generation: number }>(`SELECT status, started_at, finished_at, credential_generation,
+        pages_read, source_records, normalized_records, inserted_records, unchanged_records, updated_records, warning_count,
+        failure_code, retry_count, last_retry_code, retry_scheduled_at, retry_delay_ms
+        FROM meridian.integration_sync_runs WHERE ${runScopeFilter} FOR UPDATE`, values);
       const run = rows[0];
       if (!run) throw new Error("Integration run is not active in this scope");
       if (run.status !== "running") {
@@ -541,6 +544,10 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
       }
       if (timestamp(run.started_at) !== new Date(summary.startedAt).toISOString()) {
         throw new IntegrationStoreConflictError("Integration run start time does not match");
+      }
+      if (summary.status === "completed"
+        && (connection.status !== "authorized" || run.credential_generation !== connection.credential_generation)) {
+        throw new IntegrationSyncFenceError();
       }
       await tx.query(`UPDATE meridian.integration_sync_runs SET status = $10, finished_at = $11,
         pages_read = $12, source_records = $13, normalized_records = $14, inserted_records = $15,
@@ -552,9 +559,10 @@ export class PostgresIntegrationSyncStore implements IntegrationSyncStore {
       ]);
       if (summary.status === "completed") {
         const { rows: connections } = await tx.query(`UPDATE meridian.integration_connections SET
-          last_successful_sync_at = $8, updated_at = now() WHERE ${connectionScopeFilter} RETURNING id`,
-        [...valuesForScope(summary.scope), summary.finishedAt]);
-        if (!connections.length) throw new Error("Integration connection was not found when finishing its run");
+          last_successful_sync_at = $8, updated_at = now() WHERE ${connectionScopeFilter}
+            AND status = 'authorized' AND credential_generation = $9 RETURNING id`,
+        [...valuesForScope(summary.scope), summary.finishedAt, run.credential_generation]);
+        if (!connections.length) throw new IntegrationSyncFenceError();
       }
     });
   }

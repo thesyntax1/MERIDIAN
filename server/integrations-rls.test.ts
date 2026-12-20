@@ -7,7 +7,7 @@ import type { IntegrationScope } from "../lib/integrations/model";
 import { CredentialVaultError } from "./integrations/credential-keyring";
 import { PostgresIntegrationCredentialVault, WorkspaceIntegrationCredentialService } from "./integrations/credentials";
 import { integrationRlsTables } from "./schema-integration-rls";
-import { applyPostgresMigrations, embeddedDatabase, getDatabase, postgresMigrationDatabase } from "./database";
+import { applyPostgresMigrations, assertApprovedPrivilegedRoleMemberships, embeddedDatabase, getDatabase, postgresMigrationDatabase } from "./database";
 import { PostgresIntegrationSyncStore } from "./integrations/store";
 import { integrationDatabaseForSession } from "./integrations/workspace-database";
 
@@ -71,6 +71,91 @@ function databaseUrlFor(url: string, databaseName: string) {
   result.pathname = `/${databaseName}`;
   return result.toString();
 }
+
+async function assertUnapprovedRoleMembershipsAreRejected(
+  client: Parameters<typeof assertApprovedPrivilegedRoleMemberships>[0],
+  ownerRoleName: string,
+  migrationRoleName: string,
+  reason: string,
+) {
+  await assert.rejects(assertApprovedPrivilegedRoleMemberships(client, ownerRoleName, migrationRoleName),
+    /Privileged database role membership policy is not approved/, reason);
+}
+
+async function verifyPrivilegedRoleMembershipPolicy(client: Parameters<typeof assertApprovedPrivilegedRoleMemberships>[0]) {
+  const roleSuffix = randomUUID().replaceAll("-", "");
+  const probeOwnerRole = `meridian_rls_probe_owner_${roleSuffix}`;
+  const probeMigratorRole = `meridian_rls_probe_migrator_${roleSuffix}`;
+  const probeLoginRole = `meridian_rls_probe_login_${roleSuffix}`;
+  const probeBridgeRole = `meridian_rls_probe_bridge_${roleSuffix}`;
+  try {
+    await client.query(`CREATE ROLE "${probeOwnerRole}" NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    await client.query(`CREATE ROLE "${probeMigratorRole}" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    await client.query(`CREATE ROLE "${probeLoginRole}" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    await client.query(`CREATE ROLE "${probeBridgeRole}" NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    await client.query(`GRANT "${probeOwnerRole}" TO "${probeMigratorRole}" WITH INHERIT FALSE, SET TRUE`);
+    await assertApprovedPrivilegedRoleMemberships(client, probeOwnerRole, probeMigratorRole);
+
+    await client.query(`GRANT "${probeOwnerRole}" TO "${probeLoginRole}" WITH INHERIT FALSE, SET TRUE`);
+    await assertUnapprovedRoleMembershipsAreRejected(client, probeOwnerRole, probeMigratorRole,
+      "a separate login is granted direct membership in the schema-owner role");
+    await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeLoginRole}"`);
+
+    await client.query(`GRANT "${probeMigratorRole}" TO "${probeLoginRole}" WITH INHERIT FALSE, SET TRUE`);
+    await assertUnapprovedRoleMembershipsAreRejected(client, probeOwnerRole, probeMigratorRole,
+      "a separate login is granted direct membership in the migrator role");
+    await client.query(`REVOKE "${probeMigratorRole}" FROM "${probeLoginRole}"`);
+
+    await client.query(`GRANT "${probeOwnerRole}" TO "${probeBridgeRole}" WITH INHERIT FALSE, SET TRUE`);
+    await client.query(`GRANT "${probeMigratorRole}" TO "${probeBridgeRole}" WITH INHERIT FALSE, SET TRUE`);
+    await client.query(`GRANT "${probeBridgeRole}" TO "${probeLoginRole}" WITH INHERIT FALSE, SET TRUE`);
+    const bridgeSetAccess = (await client.query<{ can_set_owner: boolean; can_set_migrator: boolean }>(`
+      SELECT pg_catalog.pg_has_role($1::name, $2::name, 'SET') AS can_set_owner,
+        pg_catalog.pg_has_role($1::name, $3::name, 'SET') AS can_set_migrator`,
+    [probeLoginRole, probeOwnerRole, probeMigratorRole])).rows[0];
+    assert.deepEqual(bridgeSetAccess, { can_set_owner: true, can_set_migrator: true },
+      "the test login must really reach both protected roles through the bridge");
+    await assertUnapprovedRoleMembershipsAreRejected(client, probeOwnerRole, probeMigratorRole,
+      "a login reaches both privileged roles through an intermediate NOLOGIN role");
+    await client.query(`REVOKE "${probeBridgeRole}" FROM "${probeLoginRole}"`);
+    await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeBridgeRole}"`);
+    await client.query(`REVOKE "${probeMigratorRole}" FROM "${probeBridgeRole}"`);
+
+    for (const { label, options } of [
+      { label: "ADMIN OPTION", options: "ADMIN OPTION, INHERIT FALSE, SET TRUE" },
+      { label: "INHERIT OPTION", options: "INHERIT TRUE, SET TRUE" },
+      { label: "missing SET OPTION", options: "INHERIT FALSE, SET FALSE" },
+    ]) {
+      await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeMigratorRole}"`);
+      try {
+        await client.query(`GRANT "${probeOwnerRole}" TO "${probeMigratorRole}" WITH ${options}`);
+        await assertUnapprovedRoleMembershipsAreRejected(client, probeOwnerRole, probeMigratorRole,
+          `the expected migrator-to-owner membership has an unsafe ${label}`);
+      } finally {
+        await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeMigratorRole}"`).catch(() => undefined);
+        await client.query(`GRANT "${probeOwnerRole}" TO "${probeMigratorRole}" WITH INHERIT FALSE, SET TRUE`).catch(() => undefined);
+      }
+    }
+    await assertApprovedPrivilegedRoleMemberships(client, probeOwnerRole, probeMigratorRole);
+  } finally {
+    await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeLoginRole}"`).catch(() => undefined);
+    await client.query(`REVOKE "${probeMigratorRole}" FROM "${probeLoginRole}"`).catch(() => undefined);
+    await client.query(`REVOKE "${probeBridgeRole}" FROM "${probeLoginRole}"`).catch(() => undefined);
+    await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeBridgeRole}"`).catch(() => undefined);
+    await client.query(`REVOKE "${probeMigratorRole}" FROM "${probeBridgeRole}"`).catch(() => undefined);
+    await client.query(`REVOKE "${probeOwnerRole}" FROM "${probeMigratorRole}"`).catch(() => undefined);
+    await client.query(`DROP ROLE IF EXISTS "${probeLoginRole}"`).catch(() => undefined);
+    await client.query(`DROP ROLE IF EXISTS "${probeBridgeRole}"`).catch(() => undefined);
+    await client.query(`DROP ROLE IF EXISTS "${probeMigratorRole}"`).catch(() => undefined);
+    await client.query(`DROP ROLE IF EXISTS "${probeOwnerRole}"`).catch(() => undefined);
+  }
+}
+
+test("privileged role membership policy rejects direct, indirect and over-granted memberships (PGlite)", async () => {
+  const db = await embeddedDatabase();
+  try { await verifyPrivilegedRoleMembershipPolicy(db); }
+  finally { await db.close(); }
+});
 
 function scopeFor(workspaceId: string, suffix: string): IntegrationScope {
   return {
@@ -139,7 +224,7 @@ async function seedWorkspace(client: InstanceType<typeof import("pg").Client>, s
   }
 }
 
-test("native PostgreSQL 17 applies migrations through the migrator and enforces runtime grants, RLS and pooled context reset", {
+test("native PostgreSQL 17 applies migrations, rejects unsafe role memberships, and enforces runtime grants, RLS and pooled context reset", {
   skip: !(adminUrl && runtimeUrl && migrationUrl), timeout: 120_000,
 }, async () => {
   const isolated = await createIsolatedNativeDatabase(adminUrl!);
@@ -173,7 +258,9 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
       migrator_replication: boolean; migrator_inherit: boolean; owner_login: boolean; owner_superuser: boolean;
       owner_bypassrls: boolean; owner_createdb: boolean; owner_createrole: boolean; owner_replication: boolean;
       owner_inherit: boolean; owner_membership: boolean; owner_settable: boolean; no_unexpected_memberships: boolean;
-      owner_no_memberships: boolean; owner_can_create_schema: boolean; migration_database_create: boolean;
+      owner_no_memberships: boolean; expected_migration_owner_membership: boolean;
+      no_unexpected_schema_owner_memberships: boolean; no_migrator_memberships: boolean;
+      owner_can_create_schema: boolean; migration_database_create: boolean;
       migration_no_schema_create: boolean; migration_database_owner: boolean; owner_database_owner: boolean;
     }>(`SELECT session_user::text AS session_user, current_user::text AS current_user,
         migrator.rolcanlogin AS migrator_login, migrator.rolsuper AS migrator_superuser,
@@ -187,6 +274,15 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
         NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = migrator.oid AND membership.roleid <> owner.oid)
           AS no_unexpected_memberships,
         NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = owner.oid) AS owner_no_memberships,
+        EXISTS (SELECT 1 FROM pg_auth_members membership
+          WHERE membership.roleid = owner.oid AND membership.member = migrator.oid
+            AND NOT membership.admin_option AND NOT membership.inherit_option AND membership.set_option)
+          AS expected_migration_owner_membership,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership
+          WHERE membership.roleid = owner.oid AND membership.member <> migrator.oid)
+          AS no_unexpected_schema_owner_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.roleid = migrator.oid)
+          AS no_migrator_memberships,
         has_database_privilege(owner.oid, current_database(), 'CREATE') AS owner_can_create_schema,
         has_database_privilege(migrator.oid, current_database(), 'CREATE') AS migration_database_create,
         NOT EXISTS (SELECT 1 FROM pg_namespace other_schema WHERE other_schema.nspname !~ '^pg_'
@@ -204,6 +300,7 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
       owner_login: false, owner_superuser: false, owner_bypassrls: false, owner_createdb: false,
       owner_createrole: false, owner_replication: false, owner_inherit: false,
       owner_membership: true, owner_settable: true, no_unexpected_memberships: true, owner_no_memberships: true,
+      expected_migration_owner_membership: true, no_unexpected_schema_owner_memberships: true, no_migrator_memberships: true,
       owner_can_create_schema: true, migration_database_create: false, migration_no_schema_create: true,
       migration_database_owner: false, owner_database_owner: false,
     });
@@ -221,6 +318,9 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
       "new functions created under the schema owner must not inherit PUBLIC or runtime EXECUTE");
     await migrationDb.query("DROP FUNCTION meridian.role_test_default_privilege_probe()");
     await migrationDb.close(); migrationDb = undefined;
+
+    await verifyPrivilegedRoleMembershipPolicy(admin);
+
     await admin.query("GRANT TRUNCATE ON TABLE meridian.integration_connections TO meridian_runtime");
     await assert.rejects(getDatabase({ max: 1 }), /runtime database readiness check failed/,
       "the application pool must fail closed on unexpected runtime table privileges");
@@ -229,6 +329,33 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
     await assert.rejects(getDatabase({ max: 1 }), /runtime database readiness check failed/,
       "the application pool must fail closed if the runtime can execute a schema function");
     await admin.query("REVOKE EXECUTE ON FUNCTION meridian.reject_integration_history_mutation() FROM meridian_runtime");
+
+    const membershipSuffix = randomUUID().replaceAll("-", "");
+    const directRuntimeMember = `runtime_probe_direct_${membershipSuffix}`;
+    const indirectRuntimeMember = `runtime_probe_indirect_${membershipSuffix}`;
+    const runtimeMemberBridge = `runtime_probe_bridge_${membershipSuffix}`;
+    await admin.query(`CREATE ROLE "${directRuntimeMember}" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    await admin.query(`CREATE ROLE "${indirectRuntimeMember}" LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    await admin.query(`CREATE ROLE "${runtimeMemberBridge}" NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    try {
+      await admin.query(`GRANT meridian_runtime TO "${directRuntimeMember}" WITH INHERIT FALSE, SET TRUE`);
+      await assert.rejects(getDatabase({ max: 1 }), /runtime database readiness check failed/,
+        "runtime readiness must reject an additional login that can SET ROLE to meridian_runtime");
+      await admin.query(`REVOKE meridian_runtime FROM "${directRuntimeMember}"`);
+
+      await admin.query(`GRANT meridian_runtime TO "${runtimeMemberBridge}" WITH INHERIT FALSE, SET TRUE`);
+      await admin.query(`GRANT "${runtimeMemberBridge}" TO "${indirectRuntimeMember}" WITH INHERIT FALSE, SET TRUE`);
+      await assert.rejects(getDatabase({ max: 1 }), /runtime database readiness check failed/,
+        "runtime readiness must reject an indirect membership path into meridian_runtime");
+    } finally {
+      await admin.query(`REVOKE meridian_runtime FROM "${directRuntimeMember}"`).catch(() => undefined);
+      await admin.query(`REVOKE meridian_runtime FROM "${runtimeMemberBridge}"`).catch(() => undefined);
+      await admin.query(`REVOKE "${runtimeMemberBridge}" FROM "${indirectRuntimeMember}"`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS "${directRuntimeMember}"`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS "${indirectRuntimeMember}"`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS "${runtimeMemberBridge}"`).catch(() => undefined);
+    }
+
     runtime = await getDatabase({ max: 1 });
     const pgVersion = (await runtime.query<{ version: number }>("SELECT current_setting('server_version_num')::integer AS version")).rows[0].version;
     assert.ok(pgVersion >= 170000 && pgVersion < 180000, `RLS verification requires PostgreSQL 17, received ${pgVersion}`);
@@ -242,8 +369,9 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
       migrator_createrole: boolean; migrator_replication: boolean; migrator_inherit: boolean;
       schema_owner_matches: boolean; owner_relations_match: boolean; owner_functions_match: boolean; owner_types_match: boolean;
       schema_usage: boolean; schema_create: boolean; no_schema_create: boolean; database_create: boolean; database_owner: boolean;
-      owner_membership: boolean; migrator_membership: boolean; no_memberships: boolean;
+      owner_membership: boolean; migrator_membership: boolean; no_memberships: boolean; no_runtime_memberships: boolean;
       owner_no_memberships: boolean; migrator_no_unexpected_memberships: boolean;
+      expected_migration_owner_membership: boolean; no_unexpected_schema_owner_memberships: boolean; no_migrator_memberships: boolean;
       owns_relation: boolean; owns_function: boolean; owns_type: boolean;
     }>(`SELECT session_user::text AS session_user, current_user::text AS current_user,
         runtime.rolcanlogin AS runtime_login, runtime.rolsuper AS runtime_superuser, runtime.rolbypassrls AS runtime_bypassrls,
@@ -271,9 +399,19 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
         pg_has_role(runtime.oid, owner.oid, 'MEMBER') AS owner_membership,
         pg_has_role(runtime.oid, migrator.oid, 'MEMBER') AS migrator_membership,
         NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = runtime.oid) AS no_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.roleid = runtime.oid) AS no_runtime_memberships,
         NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = owner.oid) AS owner_no_memberships,
         NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.member = migrator.oid AND membership.roleid <> owner.oid)
           AS migrator_no_unexpected_memberships,
+        EXISTS (SELECT 1 FROM pg_auth_members membership
+          WHERE membership.roleid = owner.oid AND membership.member = migrator.oid
+            AND NOT membership.admin_option AND NOT membership.inherit_option AND membership.set_option)
+          AS expected_migration_owner_membership,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership
+          WHERE membership.roleid = owner.oid AND membership.member <> migrator.oid)
+          AS no_unexpected_schema_owner_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_auth_members membership WHERE membership.roleid = migrator.oid)
+          AS no_migrator_memberships,
         EXISTS (SELECT 1 FROM pg_class relation WHERE relation.relnamespace = namespace.oid AND relation.relowner = runtime.oid) AS owns_relation,
         EXISTS (SELECT 1 FROM pg_proc function WHERE function.pronamespace = namespace.oid AND function.proowner = runtime.oid) AS owns_function,
         EXISTS (SELECT 1 FROM pg_type type WHERE type.typnamespace = namespace.oid AND type.typowner = runtime.oid) AS owns_type
@@ -292,8 +430,9 @@ test("native PostgreSQL 17 applies migrations through the migrator and enforces 
       migrator_createrole: false, migrator_replication: false, migrator_inherit: false,
       schema_owner_matches: true, owner_relations_match: true, owner_functions_match: true, owner_types_match: true,
       schema_usage: true, schema_create: false, no_schema_create: true, database_create: false, database_owner: false,
-      owner_membership: false, migrator_membership: false, no_memberships: true,
+      owner_membership: false, migrator_membership: false, no_memberships: true, no_runtime_memberships: true,
       owner_no_memberships: true, migrator_no_unexpected_memberships: true,
+      expected_migration_owner_membership: true, no_unexpected_schema_owner_memberships: true, no_migrator_memberships: true,
       owns_relation: false, owns_function: false, owns_type: false,
     });
 

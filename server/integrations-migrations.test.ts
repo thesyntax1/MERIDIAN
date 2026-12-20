@@ -745,6 +745,35 @@ async function exercisePostgresStore(db: Database) {
     }
     await rollbackStore.finishRun(runSummary(rollbackRun, "failed", "2026-11-18T17:05:00.000Z", {}, "store_error"));
 
+    const finishFenceScope = await createScope(db, "finish-after-revoke"); scopes.push(finishFenceScope);
+    const { store: finishFenceStore } = await authorizeFixture(db, finishFenceScope);
+    const finishFenceRun = run(finishFenceScope, randomUUID(), "2026-11-18T17:10:00.000Z");
+    await finishFenceStore.startRun(finishFenceRun);
+    const finishFenceVault = new PostgresIntegrationCredentialVault(db, testCredentialKeys);
+    await finishFenceVault.revoke(finishFenceScope);
+    assert.equal((await finishFenceStore.getConnection(finishFenceScope))?.status, "revoked");
+    await assert.rejects(
+      finishFenceStore.finishRun(runSummary(finishFenceRun, "completed", "2026-11-18T17:11:00.000Z", { pagesRead: 1 })),
+      (error) => error instanceof IntegrationSyncFenceError,
+      "a revoked generation cannot be finalized as a successful sync",
+    );
+    const reauthorizationGeneration = await finishFenceVault.authorizationGeneration(finishFenceScope);
+    await finishFenceVault.authorize(finishFenceScope, { api_key: "integration-test-reauthorized" }, reauthorizationGeneration);
+    await assert.rejects(
+      finishFenceStore.finishRun(runSummary(finishFenceRun, "completed", "2026-11-18T17:11:00.000Z", { pagesRead: 1 })),
+      (error) => error instanceof IntegrationSyncFenceError,
+      "an old generation cannot finish successfully after a fresh authorization",
+    );
+    await finishFenceStore.finishRun(runSummary(finishFenceRun, "blocked", "2026-11-18T17:11:00.000Z", {}, "credential_error"));
+    const finishFenceState = (await db.query<{ connection_status: string; last_successful_sync_at: Date | string | null;
+      run_status: string; failure_code: string | null }>(`SELECT c.status AS connection_status, c.last_successful_sync_at,
+        r.status AS run_status, r.failure_code FROM meridian.integration_connections c
+      JOIN meridian.integration_sync_runs r ON r.workspace_id = c.workspace_id
+      WHERE c.workspace_id = $1 AND r.run_id = $2`, [finishFenceScope.workspaceId, finishFenceRun.runId])).rows[0];
+    assert.deepEqual(finishFenceState, {
+      connection_status: "authorized", last_successful_sync_at: null, run_status: "blocked", failure_code: "credential_error",
+    });
+
     const integrationTables = [...integrationRlsTables].sort();
     const rls = await db.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean; policy_count: number }>(`SELECT
         c.relname, c.relrowsecurity, c.relforcerowsecurity, count(p.policyname)::integer AS policy_count

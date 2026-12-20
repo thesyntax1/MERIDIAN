@@ -2,6 +2,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { PoolClient } from "pg";
 import { migrations, schemaVersion } from "./schema";
+import { isNonProductionVercelDeployment, type DeploymentEnvironment } from "./deployment-policy";
 
 export type Query = {
   query<T extends Record<string, unknown> = Record<string, unknown>>(sql: string, values?: unknown[]): Promise<{ rows: T[] }>;
@@ -14,6 +15,36 @@ const migrationRole = "meridian_migrator";
 const runtimeRole = "meridian_runtime";
 const migrationLock = 741008193;
 const expectedVersions = migrations.map(({ version }) => version);
+
+/** Shared fail-closed policy; role names are parameters so the disposable PostgreSQL test can use isolated roles. */
+export async function assertApprovedPrivilegedRoleMemberships(
+  client: Pick<Query, "query">,
+  ownerRoleName = schemaOwnerRole,
+  migrationRoleName = migrationRole,
+) {
+  const { rows: [membershipPosture] } = await client.query<{
+    expected_migration_owner_membership: boolean;
+    no_unexpected_schema_owner_memberships: boolean;
+    no_migrator_memberships: boolean;
+  }>(`
+    SELECT
+      EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership
+        WHERE membership.roleid = owner_role.oid AND membership.member = migrator_role.oid
+          AND NOT membership.admin_option AND NOT membership.inherit_option AND membership.set_option)
+        AS expected_migration_owner_membership,
+      NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership
+        WHERE membership.roleid = owner_role.oid AND membership.member <> migrator_role.oid)
+        AS no_unexpected_schema_owner_memberships,
+      NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership
+        WHERE membership.roleid = migrator_role.oid) AS no_migrator_memberships
+    FROM pg_catalog.pg_roles owner_role
+    JOIN pg_catalog.pg_roles migrator_role ON migrator_role.rolname = $2
+    WHERE owner_role.rolname = $1`, [ownerRoleName, migrationRoleName]);
+  if (!membershipPosture || !membershipPosture.expected_migration_owner_membership
+    || !membershipPosture.no_unexpected_schema_owner_memberships || !membershipPosture.no_migrator_memberships) {
+    throw new Error("Privileged database role membership policy is not approved");
+  }
+}
 
 // Multi-source reports should observe a single committed snapshot without blocking workspace writers.
 export function readSnapshot<T>(db: Database, work: (tx: Query) => Promise<T>) {
@@ -67,7 +98,7 @@ async function checkRuntimeConnection(client: Pick<PoolClient, "query">) {
       owner_createrole: boolean; owner_replication: boolean; owner_inherit: boolean;
       migrator_login: boolean; migrator_superuser: boolean; migrator_bypassrls: boolean; migrator_createdb: boolean;
       migrator_createrole: boolean; migrator_replication: boolean; migrator_inherit: boolean;
-      owner_membership: boolean; migrator_membership: boolean; no_memberships: boolean;
+      owner_membership: boolean; migrator_membership: boolean; no_memberships: boolean; no_runtime_memberships: boolean;
       owner_no_memberships: boolean; migrator_no_unexpected_memberships: boolean;
       schema_owner_matches: boolean; schema_usage: boolean; schema_create: boolean; no_schema_create: boolean; database_create: boolean;
       database_owner: boolean; owns_relation: boolean; owns_function: boolean; owns_type: boolean;
@@ -88,6 +119,7 @@ async function checkRuntimeConnection(client: Pick<PoolClient, "query">) {
         pg_catalog.pg_has_role(runtime_role.oid, owner_role.oid, 'MEMBER') AS owner_membership,
         pg_catalog.pg_has_role(runtime_role.oid, migrator_role.oid, 'MEMBER') AS migrator_membership,
         NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership WHERE membership.member = runtime_role.oid) AS no_memberships,
+        NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership WHERE membership.roleid = runtime_role.oid) AS no_runtime_memberships,
         NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership WHERE membership.member = owner_role.oid) AS owner_no_memberships,
         NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership
           WHERE membership.member = migrator_role.oid AND membership.roleid <> owner_role.oid) AS migrator_no_unexpected_memberships,
@@ -108,6 +140,7 @@ async function checkRuntimeConnection(client: Pick<PoolClient, "query">) {
       JOIN pg_catalog.pg_namespace app_namespace ON app_namespace.nspname = 'meridian'
       JOIN pg_catalog.pg_database db_info ON db_info.datname = current_database()
       WHERE runtime_role.rolname = current_user AND runtime_role.rolname = $3`, [schemaOwnerRole, migrationRole, runtimeRole]);
+    await assertApprovedPrivilegedRoleMemberships(client);
     const safeRole = !!role
       && role.session_user === runtimeRole && role.current_user === runtimeRole
       && role.runtime_login && !role.runtime_superuser && !role.runtime_bypassrls
@@ -116,7 +149,7 @@ async function checkRuntimeConnection(client: Pick<PoolClient, "query">) {
       && !role.owner_createdb && !role.owner_createrole && !role.owner_replication && !role.owner_inherit
       && role.migrator_login && !role.migrator_superuser && !role.migrator_bypassrls
       && !role.migrator_createdb && !role.migrator_createrole && !role.migrator_replication && !role.migrator_inherit
-      && !role.owner_membership && !role.migrator_membership && role.no_memberships
+      && !role.owner_membership && !role.migrator_membership && role.no_memberships && role.no_runtime_memberships
       && role.owner_no_memberships && role.migrator_no_unexpected_memberships
       && role.schema_owner_matches && role.schema_usage && !role.schema_create && role.no_schema_create && !role.database_create
       && !role.database_owner && !role.owns_relation && !role.owns_function && !role.owns_type;
@@ -230,6 +263,7 @@ async function checkMigrationLogin(client: Pick<PoolClient, "query">) {
       JOIN pg_catalog.pg_roles owner_role ON owner_role.rolname = $1
       JOIN pg_catalog.pg_database db_info ON db_info.datname = current_database()
       WHERE migrator_role.rolname = session_user AND migrator_role.rolname = $2`, [schemaOwnerRole, migrationRole]);
+    await assertApprovedPrivilegedRoleMemberships(client);
     if (!role || role.session_user !== migrationRole || role.current_user !== migrationRole
       || !role.migration_login || role.migration_superuser || role.migration_bypassrls
       || role.migration_createdb || role.migration_createrole || role.migration_replication || role.migration_inherit
@@ -424,13 +458,13 @@ export async function applyPostgresMigrations(db: Database) {
   });
 }
 
-export function backendAvailable() {
-  return !!process.env.DATABASE_URL || process.env.MERIDIAN_DB_MODE === "embedded" || process.env.NODE_ENV === "development";
+export function backendAvailable(env: DeploymentEnvironment = process.env) {
+  return !!env.DATABASE_URL || env.MERIDIAN_DB_MODE === "embedded" || env.NODE_ENV === "development";
 }
-export function signupAllowed() {
-  if (!backendAvailable()) return false;
-  if (process.env.DATABASE_URL) return process.env.MERIDIAN_ALLOW_SIGNUP === "1";
-  return process.env.MERIDIAN_ALLOW_SIGNUP !== "0";
+export function signupAllowed(env: DeploymentEnvironment = process.env) {
+  if (isNonProductionVercelDeployment(env) || !backendAvailable(env)) return false;
+  if (env.DATABASE_URL) return env.MERIDIAN_ALLOW_SIGNUP === "1";
+  return env.MERIDIAN_ALLOW_SIGNUP !== "0";
 }
 
 // Hold a single embedded instance per server process, including during development refreshes.

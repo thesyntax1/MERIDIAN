@@ -2,6 +2,8 @@
 
 **Status:** The migration/runtime role split and corrected private-pilot restore rehearsal passed full CI run [49120190345](https://github.com/thesyntax1/MERIDIAN/actions/runs/49120190345) on SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad`. The run included the disposable PostgreSQL 17 role/RLS acceptance test and the full synthetic recovery/removal/financial-return rehearsal. Earlier restore failures in runs `49118676810` and `49119465338` are retained in the ledger; the corrected workflow passed. This is CI-only evidence: no production roles were provisioned, inspected, or changed. Sprint 3.3 remains **BLOCKED — no production GO**.
 
+**Uncommitted follow-up:** The current working tree adds SEC-01 detection for roles granted membership to `meridian_runtime`, plus direct/indirect PostgreSQL 17 regression cases. Local `npm test` and typecheck pass, but the native PostgreSQL 17 case was skipped, and the earlier cited CI run predates this follow-up. See [the security-gate ledger](sprint-3.3-security-gate.md#current-uncommitted-source-level-follow-up-2026-11-18). Production role posture remains **NOT VERIFIED**.
+
 ## Source review and implemented boundary
 
 The former path opened `DATABASE_URL` through a database helper that initialized the schema before returning the same pool to application queries. The guarded integration rollback also used that migration-capable path. The branch now separates those responsibilities:
@@ -17,9 +19,9 @@ The web process must never receive the migration URL. Production still requires 
 
 | Principal | Login/use | Ownership and privileges |
 |---|---|---|
-| `meridian_schema_owner` | `NOLOGIN`; effective role only inside an approved migration/rollback transaction | Owns the `meridian` schema and its relations, sequences, functions, and types. `NOSUPERUSER`, `NOBYPASSRLS`, no role memberships. The deployment grants only the database `CREATE` needed to create the application schema. |
-| `meridian_migrator` | Separate migration command/job; its URL is not passed to the web process | Non-superuser, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOINHERIT`; may `SET ROLE meridian_schema_owner` through one explicit non-inheriting membership. It owns no application objects or database. |
-| `meridian_runtime` | Application pool via `DATABASE_URL` | Non-owner of the schema and all application objects; non-superuser, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOINHERIT`, and no role membership. Has schema `USAGE` but no schema/database `CREATE`; receives table DML and identity-sequence `USAGE`/`SELECT` only. The migration command grants `schema_versions` read-only access and no function `EXECUTE` by default. |
+| `meridian_schema_owner` | `NOLOGIN`; effective role only inside an approved migration/rollback transaction | Owns the `meridian` schema and its relations, sequences, functions, and types. `NOSUPERUSER`, `NOBYPASSRLS`, and is not a member of another role. Its only member is `meridian_migrator`, through one edge with `INHERIT FALSE`, `SET TRUE`, and no `ADMIN OPTION`. The deployment grants only the database `CREATE` needed to create the application schema. |
+| `meridian_migrator` | Separate migration command/job; its URL is not passed to the web process | Non-superuser, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOINHERIT`; its only membership is `meridian_schema_owner` through the edge above, and no other role may be a member of `meridian_migrator`. It owns no application objects or database. |
+| `meridian_runtime` | Application pool via `DATABASE_URL` | Non-owner of the schema and all application objects; non-superuser, `NOBYPASSRLS`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOINHERIT`, and no role memberships in either direction (it is not a member of another role, and no other role is a member of runtime). Has schema `USAGE` but no schema/database `CREATE`; receives table DML and identity-sequence `USAGE`/`SELECT` only. The migration command grants `schema_versions` read-only access and no function `EXECUTE` by default. |
 
 The integration tables retain their v16 forced workspace policies. Application workspace context is set transaction-locally only by the session-bound database wrapper from a server-side authenticated identity. A custom PostgreSQL GUC remains spoofable by arbitrary SQL; RLS here is defense in depth against missing predicates in trusted application code, not a SQL-injection boundary.
 
@@ -30,8 +32,9 @@ The `verify` workflow uses a fresh `postgres:17-alpine` service and a fixture re
 The role test creates an isolated database, applies migrations only through `postgresMigrationDatabase()` and `applyPostgresMigrations()`, then sets `DATABASE_URL` to the isolated runtime URL and calls the real `getDatabase()` application path with a one-connection pool. It checks:
 
 - the migration-only connection does not migrate on open, authenticates as `meridian_migrator`, uses `meridian_schema_owner` only as the effective migration role, and rejects direct database `CREATE` on the migrator;
-- runtime startup fails closed on extra table/function grants, and new schema-owner functions do not acquire `PUBLIC` or runtime `EXECUTE` by default;
-- runtime, migrator, and owner attributes, memberships, schema/database privileges, and schema/object ownership;
+- runtime startup fails closed on extra table/function grants, on any direct or indirect role membership granted to `meridian_runtime`, and new schema-owner functions do not acquire `PUBLIC` or runtime `EXECUTE` by default;
+- runtime, migrator, and owner attributes, memberships in both directions, schema/database privileges, and schema/object ownership;
+- the shared fail-closed membership check used by runtime and migration startup permits only `meridian_migrator` → `meridian_schema_owner` with `INHERIT FALSE`, `SET TRUE`, and no `ADMIN OPTION`; a role-graph regression matrix checks direct extra-login membership, a `NOLOGIN` intermediary path, and unsafe membership options without altering the fixture's shared roles;
 - the runtime cannot `SET ROLE` to the owner or migrator, create objects in `meridian`, own schema objects, truncate/alter protected relations, or execute schema functions;
 - the exact runtime table and identity-sequence privileges, including read-only access to `schema_versions`;
 - no-context RLS behavior and workspace-A/workspace-B isolation across all seven protected integration tables, plus denial of a cross-workspace insert and hidden cross-workspace update/delete;

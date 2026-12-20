@@ -84,6 +84,7 @@ class MemoryStore implements IntegrationSyncStore {
   assertCurrentCalls = 0;
   fenceOnAssertCall: number | null = null;
   fenceOnCommit = false;
+  fenceOnCompletedFinish = false;
   rejectUpdates = false;
 
   async registerPendingConnection(input: NewIntegrationConnection) {
@@ -126,7 +127,10 @@ class MemoryStore implements IntegrationSyncStore {
       conflicts: 0,
     };
   }
-  async finishRun(summary: SyncRunSummary) { this.finishes.push(summary); }
+  async finishRun(summary: SyncRunSummary) {
+    if (this.fenceOnCompletedFinish && summary.status === "completed") throw new IntegrationSyncFenceError();
+    this.finishes.push(summary);
+  }
 }
 
 class FakeCredentials implements CredentialProvider {
@@ -219,6 +223,19 @@ test("a generation fence raised inside page persistence leaves records and check
   assert.equal(store.records.size, 0);
   assert.equal(store.checkpoints.size, 0);
   assert.equal(store.finishes[0]?.status, "blocked");
+});
+
+test("a completion fence after revocation records a blocked run instead of stale success", async () => {
+  const adapter = new FakeAdapter(), store = new MemoryStore();
+  adapter.fetch = async () => ({ items: [], nextCursor: null, nextWatermark: null });
+  store.fenceOnCompletedFinish = true;
+  const { sync } = engine(adapter, store);
+  const result = await sync.run({ runId: "run-revoked-during-finish", scope, resource: "orders" });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failureCode, "credential_error");
+  assert.equal(store.finishes.length, 1);
+  assert.equal(store.finishes[0].status, "blocked");
+  assert.equal(store.finishes[0].failureCode, "credential_error");
 });
 
 test("the engine propagates AbortSignal to adapters and cancels persistence when a provider call aborts", async () => {

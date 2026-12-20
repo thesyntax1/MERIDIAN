@@ -407,9 +407,19 @@ export class IntegrationSyncEngine {
     summary.finishedAt = this.now();
     if (started) {
       try { await this.store.finishRun(summary); }
-      catch {
-        summary.status = "failed";
-        summary.failureCode = "store_error";
+      catch (error) {
+        if (summary.status === "completed" && error instanceof IntegrationSyncFenceError) {
+          summary.status = "blocked";
+          summary.failureCode = "credential_error";
+          try { await this.store.finishRun(summary); }
+          catch {
+            summary.status = "failed";
+            summary.failureCode = "store_error";
+          }
+        } else {
+          summary.status = "failed";
+          summary.failureCode = "store_error";
+        }
       }
     }
     return summary;

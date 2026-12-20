@@ -9,7 +9,7 @@ import { readCustomerCommand } from "./command";
 import { issueCustomerInvite, redeemCustomerInvite, revokeCustomerInvites } from "./customer-invites";
 import { customerIntake, readCustomerLedger, readCustomerSelection } from "./customer-ledger";
 import { customerEnabled } from "./customer-policy";
-import { embeddedDatabase, type Database } from "./database";
+import { embeddedDatabase, signupAllowed, type Database } from "./database";
 import { postgresTestDatabase } from "./postgres-test-database";
 
 const flags = { MERIDIAN_CUSTOMER_UPLOADS: "1", MERIDIAN_ORIGIN: "https://staging.example.com", DATABASE_URL: "postgresql://localhost/test", MERIDIAN_ALLOW_SIGNUP: "0" };
@@ -17,6 +17,20 @@ test("customer access is opt-in for a configured HTTPS deployment, never a defau
   assert.equal(customerEnabled({}), false);
   assert.equal(customerEnabled(flags), true);
   for (const patch of [{ MERIDIAN_CUSTOMER_UPLOADS: "0" }, { DATABASE_URL: "" }, { MERIDIAN_ALLOW_SIGNUP: "1" }, { MERIDIAN_PREVIEW_SITE: "1" }, { MERIDIAN_ORIGIN: "https://3005-test.e2b.app" }, { MERIDIAN_ORIGIN: "http://localhost:3005" }, { MERIDIAN_ORIGIN: "https://staging.example.com/path" }]) assert.equal(customerEnabled({ ...flags, ...patch }), false);
+});
+
+test("Vercel non-production and custom targets fail closed even if signup or intake flags are set to one", () => {
+  const opened = { ...flags, MERIDIAN_ALLOW_SIGNUP: "1", MERIDIAN_CUSTOMER_UPLOADS: "1" };
+  for (const target of [{ VERCEL_ENV: "preview" }, { VERCEL_ENV: "preview", VERCEL_TARGET_ENV: "staging" },
+    { VERCEL_TARGET_ENV: "staging" }, { VERCEL_ENV: "development" }]) {
+    const env = { ...opened, ...target };
+    assert.equal(signupAllowed(env), false);
+    assert.equal(customerEnabled(env), false);
+  }
+  const production = { ...opened, VERCEL_ENV: "production", VERCEL_TARGET_ENV: "production" };
+  assert.equal(signupAllowed(production), true);
+  assert.equal(customerEnabled({ ...production, MERIDIAN_ALLOW_SIGNUP: "0" }), true);
+  assert.equal(signupAllowed({ ...production, MERIDIAN_ALLOW_SIGNUP: "0" }), false);
 });
 
 test("report filters are explicit and cannot choose a workspace or use a well-formed duplicate", () => {
