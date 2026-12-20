@@ -2,7 +2,7 @@
 
 **Status:** The migration/runtime role split and corrected private-pilot restore rehearsal passed full CI run [49120190345](https://github.com/thesyntax1/MERIDIAN/actions/runs/49120190345) on SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad`. The run included the disposable PostgreSQL 17 role/RLS acceptance test and the full synthetic recovery/removal/financial-return rehearsal. Earlier restore failures in runs `49118676810` and `49119465338` are retained in the ledger; the corrected workflow passed. This is CI-only evidence: no production roles were provisioned, inspected, or changed. Sprint 3.3 remains **BLOCKED — no production GO**.
 
-**Uncommitted follow-up:** The current working tree adds SEC-01 detection for roles granted membership to `meridian_runtime`, plus direct/indirect PostgreSQL 17 regression cases. Local `npm test` and typecheck pass, but the native PostgreSQL 17 case was skipped, and the earlier cited CI run predates this follow-up. See [the security-gate ledger](sprint-3.3-security-gate.md#current-uncommitted-source-level-follow-up-2026-11-18). Production role posture remains **NOT VERIFIED**.
+**SEC-01/SEC-02 follow-up:** The changes are committed and pushed in `00a336954b9ebb3faa6379d3f85d64cdfbefe209`. Local `npm test` and typecheck pass, but current-source native PostgreSQL 17 evidence is pending: Actions run [50618082645](https://github.com/thesyntax1/MERIDIAN/actions/runs/50618082645) was blocked before its job started by the GitHub account billing/spending limit. Production role posture remains **NOT VERIFIED**; see [the security-gate ledger](sprint-3.3-security-gate.md).
 
 ## Source review and implemented boundary
 

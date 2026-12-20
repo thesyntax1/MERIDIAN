@@ -11,7 +11,7 @@
 **Latest full workflow run:** [49120190345](https://github.com/thesyntax1/MERIDIAN/actions/runs/49120190345) — success, including native PostgreSQL 17 role/RLS acceptance and the private-pilot recovery/removal/financial-return rehearsal
 **Overall result:** **BLOCKED — no production GO.**
 
-**Current implementation update:** The runtime/migration PostgreSQL split, distinct owner/migrator/runtime roles, and real `getDatabase()` role/RLS/pool-reuse test are implemented. The corrected code passed the full CI workflow on SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad`: the disposable PostgreSQL 17 role/RLS test, required checks/build, and synthetic private-pilot rehearsal all passed. This is CI-only evidence. Two later, uncommitted source-level follow-ups (SEC-01 runtime membership and SEC-02 stale run completion) are recorded below and are not covered by that CI SHA. No production role/ACL, AWS/KMS operation, OAuth callback/session binding, or independent human review has been verified; none of this authorizes production use.
+**Current implementation update:** The runtime/migration PostgreSQL split, distinct owner/migrator/runtime roles, and real `getDatabase()` role/RLS/pool-reuse test are implemented. The earlier full CI pass on SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad` remains valid only for that SHA. SEC-01/SEC-02 source follow-ups were committed and pushed in `00a336954b9ebb3faa6379d3f85d64cdfbefe209`; its push-triggered workflow run [50618082645](https://github.com/thesyntax1/MERIDIAN/actions/runs/50618082645) was rejected before the job started because of the GitHub account billing/spending-limit state. No tests ran for that SHA in Actions. Local tests pass, but current-source native PostgreSQL 17 evidence is still pending. No production role/ACL, AWS/KMS operation, OAuth callback/session binding, or independent human review has been verified; none of this authorizes production use.
 
 This is a bounded security gate, not a production authorization. No production credentials or AWS resources were accessed, and no production deployment, marketplace connection, or remote database write/migration was performed. Earlier CI evidence below belongs to its recorded source SHAs, and historical rehearsal failures remain recorded rather than erased. The schema-v16 guard correction and its CI evidence remain intact. Other pre-existing worktree changes are unrelated and are not part of this gate.
 
@@ -23,9 +23,9 @@ The user authorized a **disposable PostgreSQL 17 CI service** for RLS/restricted
 - **FAIL** means an in-scope required control or verification step produced a failure, or a required source control was positively found absent.
 - **NOT VERIFIED** means authorized environment, provider proof, human review, or an actual test/drill is still missing. It is not a pass or an assertion that the control works.
 
-## Current uncommitted source-level follow-up (2026-11-18)
+## SEC-01 / SEC-02 source follow-up (commit `00a3369`)
 
-The source changes below are in the current working tree, are not committed, and are **not included** in the previously cited CI SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad` or run `49120190345`. Do not treat that earlier CI pass as verification of these changes.
+The source changes below are committed and pushed in SHA `00a336954b9ebb3faa6379d3f85d64cdfbefe209`; they are **not included** in the earlier successful CI SHA `5703fd03f2f1ff7895229f96f7bc6c9ca5b946ad` or run `49120190345`. The push-triggered run [50618082645](https://github.com/thesyntax1/MERIDIAN/actions/runs/50618082645) did not start its job: GitHub rejected it because recent account payments failed or the spending limit needs to be increased. Its annotation confirms no runner/steps started, so this is **not a code-test failure and provides no PostgreSQL 17 test evidence** for `00a3369`.
 
 | Finding | Working-tree correction | Local evidence and remaining limit |
 |---|---|---|
