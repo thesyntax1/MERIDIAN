@@ -4,7 +4,7 @@
 
 **İnceleyici profili:** Üretimde PostgreSQL RLS ve multi-tenant SaaS güvenliğini değerlendirmiş bağımsız bir PostgreSQL / uygulama güvenliği mühendisi tercih edilir. Bu profil kabul edilmiştir; **kişi henüz seçilmedi veya atanmadı**. İnceleme başlamış ya da onaylanmış değildir.
 
-**İnceleme başlangıç noktası:** branch `arena/fd493f8d-meridian`, commit `6e1e2a2b323201edb2150364cba17212accb4bb3`; son tam CI run'ı [49122457481](https://github.com/thesyntax1/MERIDIAN/actions/runs/49122457481). Bu run'ın kanıtı sentetik CI kapsamındadır; production ortamının kanıtı değildir.
+**İnceleme başlangıç noktası:** branch `arena/fd493f8d-meridian`, kaynak/kod baz çizgisi commit `2fb1acd288f9f921054ae576d4afeaab98db1c15`; bu SHA'daki tam CI run'ı [50667650485](https://github.com/thesyntax1/MERIDIAN/actions/runs/50667650485) disposable PostgreSQL 17 rol/RLS kontrolleri dahil başarıyla tamamlandı. Sonraki review-ledger değişiklikleri dokümantasyon-only'dir. CI kanıtı sentetik/disposable kapsamındadır; production kanıtı değildir.
 
 **Güvenlik kararı:** **BLOCKED — no production GO.** İnceleme paketi üretim erişimi, anahtar, müşteri verisi veya canlı pazaryeri hesabı yetkisi vermez.
 
@@ -90,7 +90,7 @@ Mevcut kaynak envanterinde integration OAuth authorization/callback route'u ve b
 
 ### 3.7 CI ve değişiklik yönetişimi
 
-CI run'ı ve SHA birlikte kaydedilsin; hangi kontrollerin gerçekten zorunlu çalıştığı ve hangi servis sürümünü kullandığı raporlansın. Daha önceki branch metadata kontrolünde protection/required checks kapalı olduğu bildirilmiştir; bu ayar bu incelemede değiştirilmedi. Atama sırasında güncel branch protection ve required status checks yeniden doğrulanmalı, sonucu kod güvenlik incelemesinden ayrı raporlanmalıdır.
+CI run'ı ve SHA birlikte kaydedilsin; hangi kontrollerin gerçekten zorunlu çalıştığı ve hangi servis sürümünü kullandığı raporlansın. 2026-11-18 tarihli salt-okunur GitHub API kontrolünde `main` ve aktif `arena/fd493f8d-meridian` branch'leri `protected:false` döndü; repository/parent rulesets listesi boştu. Bu nedenle görünür bir branch protection veya zorunlu status-check/PR-review kuralı doğrulanmadı. Hiçbir GitHub ayarı değiştirilmedi. Repo sahibi, en azından `main` için `Verify Meridian` başarılı status check'i ve bağımsız PR review gerektiren bir ruleset eklemeyi değerlendirsin; ayar değişikliği bu incelemenin kapsamı dışında ve ayrı onay gerektirir.
 
 ## 4. İnceleme dosya listesi
 
@@ -124,7 +124,7 @@ Açık Critical/High bulgu kapanıp yeniden test edilmeden ilgili alan PASS olam
 | Credential vault kodu | AES-GCM ve lifecycle kodu/testleri depoda; production AWS adapter/operasyon kanıtı yok | **NOT VERIFIED — bağımsız review bekliyor** | **NOT VERIFIED** |
 | OAuth callback/session bağlama | Callback ve integration production caller'ı yok | **NOT VERIFIED — uygulanmış değil** | **NOT VERIFIED** |
 | Recovery | Sentetik CI recovery/removal/financial-return adımı geçmiş | **NOT VERIFIED — bağımsız review bekliyor** (sentetik prova: PASS) | **NOT VERIFIED** |
-| Production CI enforcement / branch protection | Önceki metadata kontrolü protection ve required checks olmadığını bildirdi; güncel ayar yeniden doğrulanmalı | **NOT VERIFIED — güncel ayarı doğrula** | Uygulanamaz; merge yönetişimi ayrı raporlanır |
+| GitHub merge enforcement / branch protection | 2026-11-18 salt-okunur API kontrolünde `main` ve aktif branch `protected:false`; repository/parent rulesets listesi boş. Ayarlar değiştirilmedi. | **NOT CONFIGURED — owner decision/enablement required** (`main` için PR review + `Verify Meridian` tavsiye edilir) | Uygulanamaz; merge yönetişimi production runtime kanıtından ayrı raporlanır |
 
 ## 6. İnceleme raporunun zorunlu teslimi
 
