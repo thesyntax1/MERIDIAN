@@ -43,7 +43,7 @@ Before code implementation or AWS provisioning, attach a short decision record t
 
 Stop before implementation, provisioning, or any drill if the architecture/schema contract or IAM matrix is incomplete; workload identity is unsupported or unverified; RPO/RTO, key/backup retention, or rollback ownership is unclear; the user has not approved the exact non-production account/region; the independent human reviewer has not given written pre-approval; a test would touch production; the design requires long-lived AWS keys or plaintext fallback; or a deny/recovery path cannot be tested safely. Keep the relevant gate **NOT VERIFIED**; this plan and agent review do not authorize an operation.
 
-## Agent static review record — 2026-11-18
+## Agent static review record — 2026-12-20
 
 **Review label:** `AGENT STATIC REVIEW — COMPLETE` (document/source review only; not an independent human sign-off).
 

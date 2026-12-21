@@ -90,7 +90,7 @@ Mevcut kaynak envanterinde integration OAuth authorization/callback route'u ve b
 
 ### 3.7 CI ve değişiklik yönetişimi
 
-CI run'ı ve SHA birlikte kaydedilsin; hangi kontrollerin gerçekten zorunlu çalıştığı ve hangi servis sürümünü kullandığı raporlansın. 2026-11-18 tarihli salt-okunur GitHub API kontrolünde `main` ve aktif `arena/fd493f8d-meridian` branch'leri `protected:false` döndü; repository/parent rulesets listesi boştu. Bu nedenle görünür bir branch protection veya zorunlu status-check/PR-review kuralı doğrulanmadı. Hiçbir GitHub ayarı değiştirilmedi. Repo sahibi, en azından `main` için `Verify Meridian` başarılı status check'i ve bağımsız PR review gerektiren bir ruleset eklemeyi değerlendirsin; ayar değişikliği bu incelemenin kapsamı dışında ve ayrı onay gerektirir.
+CI run'ı ve SHA birlikte kaydedilsin; hangi kontrollerin gerçekten zorunlu çalıştığı ve hangi servis sürümünü kullandığı raporlansın. 2026-12-21 tarihli salt-okunur GitHub API kontrolünde `main` ve aktif `arena/fd493f8d-meridian` branch'leri `protected:false` döndü; repository/parent rulesets listesi boştu. Bu nedenle görünür bir branch protection veya zorunlu status-check/PR-review kuralı doğrulanmadı. Hiçbir GitHub ayarı değiştirilmedi. Repo sahibi, en azından `main` için `Verify Meridian` başarılı status check'i ve bağımsız PR review gerektiren bir ruleset eklemeyi değerlendirsin; ayar değişikliği bu incelemenin kapsamı dışında ve ayrı onay gerektirir.
 
 ## 4. İnceleme dosya listesi
 
@@ -124,7 +124,7 @@ Açık Critical/High bulgu kapanıp yeniden test edilmeden ilgili alan PASS olam
 | Credential vault kodu | AES-GCM ve lifecycle kodu/testleri depoda; production AWS adapter/operasyon kanıtı yok | **NOT VERIFIED — bağımsız review bekliyor** | **NOT VERIFIED** |
 | OAuth callback/session bağlama | Callback ve integration production caller'ı yok | **NOT VERIFIED — uygulanmış değil** | **NOT VERIFIED** |
 | Recovery | Sentetik CI recovery/removal/financial-return adımı geçmiş | **NOT VERIFIED — bağımsız review bekliyor** (sentetik prova: PASS) | **NOT VERIFIED** |
-| GitHub merge enforcement / branch protection | 2026-11-18 salt-okunur API kontrolünde `main` ve aktif branch `protected:false`; repository/parent rulesets listesi boş. Ayarlar değiştirilmedi. | **NOT CONFIGURED — owner decision/enablement required** (`main` için PR review + `Verify Meridian` tavsiye edilir) | Uygulanamaz; merge yönetişimi production runtime kanıtından ayrı raporlanır |
+| GitHub merge enforcement / branch protection | 2026-12-21 salt-okunur API kontrolünde `main` ve aktif branch `protected:false`; repository/parent rulesets listesi boş. Ayarlar değiştirilmedi. | **NOT CONFIGURED — owner decision/enablement required** (`main` için PR review + `Verify Meridian` tavsiye edilir) | Uygulanamaz; merge yönetişimi production runtime kanıtından ayrı raporlanır |
 
 ## 6. İnceleme raporunun zorunlu teslimi
 

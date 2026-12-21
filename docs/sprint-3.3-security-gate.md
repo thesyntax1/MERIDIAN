@@ -1,6 +1,6 @@
 # Sprint 3.3 — Production Security Gate Evidence Ledger
 
-**Audit/update date:** 2026-11-18 (UTC)
+**Audit/update date:** 2026-12-21 (UTC)
 **Branch:** `arena/fd493f8d-meridian`
 **Base/source commit:** `565eeb270192af9987873a0a87f56cad063ffdf3`
 **Security implementation commit:** `41657d41eef702a0b08a49e4a6458828cddfaa8e` (pushed to `origin/arena/fd493f8d-meridian`)
@@ -124,12 +124,12 @@ The reviewer must inspect tenant isolation, DB role posture, pooled context, cre
 
 ### E-11 — npm dependency advisory snapshot
 
-- On 2026-11-18 UTC, `npm audit --package-lock-only --json` ran against the committed manifest/lockfile at baseline `2fb1acd288f9f921054ae576d4afeaab98db1c15` and separately against the then-current uncommitted working-tree manifest/lockfile. Both returned exit code 0 and **0 reported vulnerabilities** across critical/high/moderate/low/info severities. No manifest or lockfile was changed by the audit.
+- On 2026-12-21 UTC, `npm audit --package-lock-only --json` ran against the committed manifest/lockfile at baseline `2fb1acd288f9f921054ae576d4afeaab98db1c15` and separately against the then-current uncommitted working-tree manifest/lockfile. Both returned exit code 0 and **0 reported vulnerabilities** across critical/high/moderate/low/info severities. No manifest or lockfile was changed by the audit.
 - This is a time-bound npm advisory-database snapshot, not a guarantee against undisclosed/new advisories, malicious packages, or other supply-chain risks. The working-tree result concerns files not committed to the branch.
 
 ### E-12 — GitHub branch protection and ruleset snapshot
 
-- Read-only GitHub API checks on 2026-11-18 UTC returned `protected: false` for both `main` (`08b010eb75df0d8407c3c26065f819459470eca2`) and the active branch `arena/fd493f8d-meridian` (`2fb1acd288f9f921054ae576d4afeaab98db1c15`). The repository rulesets endpoint with parent rulesets included returned an empty list.
+- Read-only GitHub API checks on 2026-12-21 UTC returned `protected: false` for both `main` (`08b010eb75df0d8407c3c26065f819459470eca2`) and the active branch `arena/fd493f8d-meridian` (`2fb1acd288f9f921054ae576d4afeaab98db1c15`). The repository rulesets endpoint with parent rulesets included returned an empty list.
 - **Interpretation:** no classic branch protection or repository/parent ruleset enforcement was visible at the time of the check; required PR reviews/status checks are not evidenced as enforced. No GitHub settings were changed. Consider protecting `main` with review and `Verify Meridian` requirements; enabling such settings requires repository-owner approval.
 
 ## Test suite summary (local role-split baseline `8bd7d4820c5cec99a413d841b1a441988851f777`; reviewed source-verification SHA `2fb1acd288f9f921054ae576d4afeaab98db1c15`)
